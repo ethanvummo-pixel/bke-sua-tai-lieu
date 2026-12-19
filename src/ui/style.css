@@ -176,3 +176,14 @@ body.phone #pdf::-webkit-scrollbar-thumb{background:#8a9a97;border-radius:3px}
 #aiPick button.on{background:#d5e8f8;border-color:var(--sel);font-weight:600}
 .mark.pick{background:rgba(27,127,209,.25);outline-color:var(--sel)}
 .area{position:fixed;z-index:6;background:rgba(27,127,209,.1);border:1px solid var(--sel);pointer-events:none}
+#tabs{display:flex;gap:4px;align-items:flex-end;padding:6px 12px 0;background:#e3eae8;overflow-x:auto;scrollbar-width:none}
+.tab{display:flex;align-items:center;flex:0 1 240px;min-width:96px;height:34px;border:1px solid transparent;border-bottom:0;border-radius:8px 8px 0 0;background:#d3dedb}
+.tab:hover{background:#dde6e4}
+.tab.on{background:#fff;border-color:var(--line)}
+.tab button{border:0;background:none!important;height:100%;padding:0}
+.tab .name{flex:1;min-width:0;justify-content:flex-start;padding-left:12px;display:block;line-height:34px;text-align:left;overflow:hidden;text-overflow:ellipsis}
+.tab.on .name{font-weight:600}
+.tab .x{width:26px;height:26px;margin:0 4px;border-radius:6px;font-size:18px;line-height:1;color:var(--soft)}
+.tab .x:hover{background:#c9d5d2!important;color:var(--ink)}
+#tabs .more{flex:none;width:34px;height:30px;margin-bottom:2px;padding:0;border:0;background:none;font-size:22px;line-height:1;border-radius:6px}
+#tabs .more:hover{background:#c9d5d2}

@@ -3,7 +3,7 @@ const { contextBridge, ipcRenderer, webUtils } = require('electron')
 if (process.isMainFrame) {
   const call = name => (...a) => ipcRenderer.invoke(name, ...a)
   contextBridge.exposeInMainWorld('bke', {
-    ready: call('ready'), agent: call('agent'), open: call('open'), save: call('save'), saveAs: call('saveAs'), restore: call('restore'),
+    ready: call('ready'), tabGo: call('tab:go'), tabClose: call('tab:close'), leaveAsk: call('leave:ask'), leaveDone: call('leave:done'), agent: call('agent'), open: call('open'), save: call('save'), saveAs: call('saveAs'), restore: call('restore'),
     exportAs: call('export'), openOutside: call('openOutside'), pickImage: call('pickImage'), fullscreen: call('fullscreen'),
     pdfPage: call('pdf:page'), pdfOp: call('pdf:op'), typing: call('typing'),
     checkUpdate: call('update:check'), installUpdate: call('update:install'),
@@ -12,6 +12,7 @@ if (process.isMainFrame) {
     aiState: call('ai:state'), aiConnect: call('ai:connect'), aiInstall: call('ai:install'), aiForget: call('ai:forget'), aiStop: call('ai:stop'), aiScope: call('ai:scope'), aiWrite: call('ai:write'), aiBack: call('ai:back'), openAiPage: call('openAiPage'),
     pathOf: f => webUtils.getPathForFile(f),
     onState: fn => ipcRenderer.on('state', (_e, s) => fn(s)),
+    onOpenFile: fn => ipcRenderer.on('openFile', (_e, f) => fn(f)), onLeave: fn => ipcRenderer.on('leave', () => fn()),
     onEvent: fn => ipcRenderer.on('agent:event', (_e, s) => fn(s)),
   })
 } else if (location.protocol === 'bke-doc:' && window.parent === window.top) {
@@ -773,6 +774,9 @@ function startAgent() {
     fix: m => fixIssue(m.key),
     fixAll: async m => { await commit(); return fixAll(m.skip) },
     marks: m => setMarks(m.on, m.skip),
+    // Nhớ chỗ đang xem khi chuyển sang file khác
+    where: async () => { await commit(); return { x: scrollX, y: scrollY } },
+    goScroll: m => scrollTo({ left: m.x, top: m.y, behavior: 'instant' }),
     aiPick: async m => { picking.on = m.on; picking.multi = m.multi; if (m.clear || !m.on) setPicks([]) },
     aiAll: async () => { await commit(); select(null); setPicks(idOf(document.body) ? [pickOf(document.body)] : passages(), true) },
     news: async m => { await commit(); showNews(m.ids, m.pick) },
@@ -828,7 +832,7 @@ function startAgent() {
   }
   ipcRenderer.on('agent', (_e, { n, msg }) => {
     const reply = res => ipcRenderer.send('agent:reply', { n, res })
-    queue = queue.then(() => cmds[msg.cmd](msg)).then(r => reply(['snapshot', 'colors', 'scan', 'goto', 'fix', 'fixAll'].includes(msg.cmd) ? r : { ok: true }), e => reply({ error: e.message }))
+    queue = queue.then(() => cmds[msg.cmd](msg)).then(r => reply(['snapshot', 'where', 'colors', 'scan', 'goto', 'fix', 'fixAll'].includes(msg.cmd) ? r : { ok: true }), e => reply({ error: e.message }))
   })
 
   // ---- Chuột ----
@@ -1011,7 +1015,7 @@ function startAgent() {
   window.addEventListener('keydown', e => {
     if (!e.isTrusted) return
     const ctrl = e.ctrlKey || e.metaKey, k = e.key.toLowerCase(), pass = () => { e.preventDefault(); e.stopImmediatePropagation(); send({ type: 'key', key: k, shift: e.shiftKey }) }
-    if ((ctrl && ['s', 'o', 'z', 'y'].includes(k)) || k === 'f5' || k === 'f11') return pass()
+    if ((ctrl && ['s', 'o', 'z', 'y', 'w', 'tab'].includes(k)) || k === 'f5' || k === 'f11') return pass()
     if (mode !== 'edit') { if (k === 'escape') send({ type: 'key', key: k }); return }
     e.stopImmediatePropagation()
     if (!edit) {
@@ -1047,8 +1051,7 @@ function startAgent() {
   }, true)
   for (const t of ['dragover', 'drop', 'dragstart']) window.addEventListener(t, e => {
     e.preventDefault(); e.stopImmediatePropagation()
-    const f = t === 'drop' && e.dataTransfer.files[0], p = f && webUtils.getPathForFile(f)
-    if (p) send({ type: 'dropFile', path: p })
+    if (t === 'drop') for (const f of e.dataTransfer.files) { const p = webUtils.getPathForFile(f); if (p) send({ type: 'dropFile', path: p }) }
   }, true)
   window.addEventListener('DOMContentLoaded', () => { sel = edit = null; send({ type: 'loaded' }) })
 }

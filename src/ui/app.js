@@ -67,7 +67,11 @@ function tools() {
       : 'Bấm vào chữ hoặc hình để sửa'
 }
 
-bke.onState(s => { if (doc) Object.assign(doc, s); if (ai.result && !ai.busy && !s.ai) closeResult(); tools() })
+bke.onState(s => {
+  drawTabs(s)
+  if (!doc || s.tab !== doc.tab) return // đang chuyển sang file khác
+  Object.assign(doc, s); if (ai.result && !ai.busy && !s.ai) closeResult(); tools()
+})
 bke.onEvent(e => {
   if (e.type === 'select') {
     if (e.sel?.id !== sel?.id) closePalette()
@@ -80,15 +84,81 @@ bke.onEvent(e => {
   else if (e.type === 'key') key(e.key, e.shift)
   else if (e.type === 'image') useImage(e)
   else if (e.type === 'dropFile') open(e.path)
-  else if (e.type === 'loaded') { if (check.auto) autoCheck(); sel = null; if (mode !== 'edit') agent({ cmd: 'mode', mode }); if (ai.open) { ai.picks = []; agent({ cmd: 'aiPick', on: true, multi: ai.multi }) } tools(); aiScope(); if (ai.result) agent({ cmd: 'news', ids: ai.result.touched }) }
+  else if (e.type === 'loaded') { const at = places.get(doc?.tab); if (at?.y || at?.x) agent({ cmd: 'goScroll', ...at }); if (check.auto) autoCheck(); sel = null; if (mode !== 'edit') agent({ cmd: 'mode', mode }); if (ai.open) { ai.picks = []; agent({ cmd: 'aiPick', on: true, multi: ai.multi }) } tools(); aiScope(); if (ai.result) agent({ cmd: 'news', ids: ai.result.touched }) }
 })
 
 // ---- Mở, lưu, xuất ----
-async function open(file) {
-  if (isPdf()) await finishTyping()
+// Mở, chuyển, đóng file chạy lần lượt để không chồng lên nhau
+let turn = Promise.resolve()
+const inTurn = fn => (turn = turn.then(fn).catch(e => toast(e.message)))
+const places = new Map() // chỗ đang xem của từng thẻ
+const open = file => inTurn(async () => {
+  await settleDoc()
   const r = await ask(bke.open(file))
   if (r) show(r)
+})
+// Ghi xong chữ đang gõ và nhớ chỗ đang xem trước khi rời file
+async function settleDoc() {
+  cancelColor()
+  if (!doc) return
+  if (isPdf()) { await finishTyping(); places.set(doc.tab, { zoom: check.zoom || pdf.zoom, top: $('pdf').scrollTop }); return }
+  if (!$('svgEdit').hidden) await svgDone()
+  const at = await bke.agent({ cmd: 'where' })
+  if (at && !at.error) places.set(doc.tab, at)
 }
+async function goTab(id) {
+  if (!doc || id === doc.tab) return
+  await settleDoc()
+  const wasAi = ai.open
+  if (check.open) togglePanel(false)
+  if (ai.open) toggleAi(false)
+  const r = await ask(bke.tabGo(id))
+  if (!r) return
+  show(r)
+  if (wasAi) await toggleAi(true)
+}
+const closeTab = id => inTurn(async () => {
+  if (!doc) return
+  // Chưa lưu thì mở ra cho thấy rồi mới hỏi
+  if (id !== doc.tab && doc.tabs.find(t => t.id === id)?.dirty) await goTab(id)
+  if (id === doc.tab) { await settleDoc(); if (check.open) togglePanel(false); if (ai.open) toggleAi(false) }
+  const r = await ask(bke.tabClose(id))
+  if (!r) return
+  places.delete(id)
+  if (!r.tab) showNone(); else if (r.tab !== doc.tab) show(r)
+})
+function showNone() {
+  closePalette(); resetCheck(); resetAi()
+  doc = null; sel = null; mode = 'edit'
+  $('toast').classList.remove('show')
+  $('svgEdit').hidden = true
+  $('frame').src = 'about:blank'
+  $('pdf').replaceChildren(); Object.assign(pdf, { pages: [], views: new Map(), sel: null, typing: null })
+  $('frame').hidden = $('pdf').hidden = true; $('empty').hidden = false
+  tools()
+}
+let tabsDrawn = ''
+function drawTabs({ tab, tabs = [] }) {
+  const key = JSON.stringify([tab, tabs])
+  if (key === tabsDrawn) return
+  tabsDrawn = key
+  $('tabs').hidden = !tabs.length
+  $('tabs').replaceChildren(...tabs.map(t => {
+    const d = el('div', { className: 'tab' + (t.id === tab ? ' on' : ''), onauxclick: e => { if (e.button === 1) closeTab(t.id) } },
+      el('button', { className: 'name', textContent: (t.dirty ? '• ' : '') + t.name, title: t.file + (t.dirty ? ' (chưa lưu)' : ''), onclick: () => inTurn(() => goTab(t.id)) }),
+      el('button', { className: 'x', textContent: '×', title: 'Đóng file này', onclick: () => closeTab(t.id) }))
+    d.firstChild.setAttribute('aria-current', t.id === tab); d.lastChild.setAttribute('aria-label', 'Đóng ' + t.name)
+    return d
+  }), el('button', { className: 'more', textContent: '+', title: 'Mở thêm file', ariaLabel: 'Mở thêm file', onclick: () => open() }))
+  $('tabs').querySelector('.on')?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+}
+bke.onOpenFile(f => open(f))
+// Đóng cửa sổ khi nhiều file chưa lưu: hỏi từng file
+bke.onLeave(() => inTurn(async () => {
+  let ok = true
+  for (const t of doc?.tabs.filter(t => t.dirty).map(t => t.id) || []) { await goTab(t); if (!(await ask(bke.leaveAsk()))) { ok = false; break } }
+  await bke.leaveDone(ok)
+}))
 function show(r) {
   closePalette()
   resetCheck(); resetAi()
@@ -101,10 +171,12 @@ function show(r) {
   else {
     $('frame').src = 'about:blank'
     openPdf(r.info)
+    const at = places.get(r.tab)
+    if (at?.zoom) { pdf.zoom = at.zoom; layoutPdf(); $('pdf').scrollTop = at.top }
     autoCheck()
     if (r.info.scan) toast('PDF này là ảnh chụp (scan) nên chưa sửa chữ được. Vẫn thêm chữ và hình lên trên được.')
   }
-  tools()
+  drawTabs(r); tools()
 }
 async function save() {
   if (!doc) return
@@ -340,6 +412,8 @@ $('undo').onclick = undo; $('redo').onclick = redo
 function key(k, shift) {
   if (k === 's') save()
   else if (k === 'o') open()
+  else if (k === 'w' && doc) closeTab(doc.tab)
+  else if (k === 'tab' && doc) inTurn(() => { const l = doc.tabs, i = l.findIndex(t => t.id === doc.tab); return goTab(l[(i + (shift ? l.length - 1 : 1)) % l.length].id) })
   else if (k === 'f5' || k === 'f11') view(!viewing())
   else if (k === 'escape') view(false)
   else if (!doc || mode !== 'edit') return
@@ -353,7 +427,7 @@ window.addEventListener('keydown', e => {
   if (!$('updating').hidden) return e.preventDefault()
   const k = e.key.toLowerCase(), typing = e.target.isContentEditable || /^(INPUT|TEXTAREA)$/.test(e.target.tagName)
   if (k === 'escape' && pal) return cancelColor()
-  if (e.ctrlKey && ['s', 'o'].includes(k)) { e.preventDefault(); key(k) }
+  if (e.ctrlKey && ['s', 'o', 'w', 'tab'].includes(k)) { e.preventDefault(); key(k, e.shiftKey) }
   else if (e.ctrlKey && ['z', 'y'].includes(k) && !typing) { e.preventDefault(); key(k, e.shiftKey) }
   else if (e.ctrlKey && ['b', 'i'].includes(k) && sel?.id != null) { e.preventDefault(); key(k) }
   else if (k === 'f5' || k === 'f11') { e.preventDefault(); key(k) }
@@ -369,8 +443,7 @@ window.addEventListener('dragleave', e => { if (!e.relatedTarget) document.body.
 window.addEventListener('drop', e => {
   e.preventDefault()
   document.body.classList.remove('drop')
-  const f = e.dataTransfer.files[0]
-  if (f) open(bke.pathOf(f))
+  ;[...e.dataTransfer.files].map((f, k) => bke.pathOf(f, k)).forEach(f => open(f))
 })
 
 // ---- PDF ----
@@ -1167,4 +1240,4 @@ if (first.updated) toast(`Đã cập nhật xong. Bạn đang dùng bản ${firs
 $('font').replaceChildren(...first.fonts.map(f => Object.assign(new Option(f, f), { style: `font-family:"${f}"` })))
 $('font').value = ''
 tools()
-if (first.file) open(first.file)
+for (const f of first.files) open(f)

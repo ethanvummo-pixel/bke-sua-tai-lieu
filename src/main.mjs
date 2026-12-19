@@ -7,6 +7,7 @@ import { PdfDoc } from './core/pdf-engine.mjs'
 import { vietFamilies } from './core/fonts.mjs'
 import { update, startUpdater, checkNow, installNow, takeReopen } from './core/updater.mjs'
 import { bundle } from './core/bundle.mjs'
+import { Tabs } from './core/the-file.mjs'
 import { tidy } from './core/vietnamese.mjs'
 import { assist, assistPdf } from './core/ai.mjs'
 import { connect, install, NGUON, PAGES } from './core/nguon-ai.mjs'
@@ -44,13 +45,17 @@ function serve(req) {
 
 const argFile = argv => argv.slice(1).find(a => !a.startsWith('-') && kindOf(a))
 
-function createWindow(file) {
+// Những gì thuộc về riêng từng file đang mở
+const OWN = ['file', 'kind', 'html', 'pdf', 'editing', 'signOk', 'stamp', 'original', 'aiAfter', 'aiSteps']
+
+function createWindow(files = []) {
   const win = new BrowserWindow({
     width: 1360, height: 880, minWidth: 980, minHeight: 560, show: false, title: APP, backgroundColor: '#eef1f0',
     webPreferences: { preload: path.join(here, 'preload.cjs'), sandbox: true, contextIsolation: true, nodeIntegration: false, nodeIntegrationInSubFrames: true, spellcheck: false },
   })
   const wc = win.webContents, id = wc.id
-  const st = { id, win, file: null, kind: null, html: null, pdf: null, waits: new Map(), n: 0, pending: file, editing: false }
+  const st = { id, win, file: null, kind: null, html: null, pdf: null, waits: new Map(), n: 0, pending: files, editing: false }
+  st.tabs = new Tabs(st, OWN)
   docs.set(id, st)
   wc.setWindowOpenHandler(() => ({ action: 'deny' }))
   wc.on('will-frame-navigate', e => {
@@ -59,9 +64,9 @@ function createWindow(file) {
     if (!st.file || !e.url.startsWith(docUrl(st))) e.preventDefault()
   })
   win.on('close', e => {
-    if (st.force || !isDirty(st)) return
+    if (st.force || !st.tabs.unsaved.length) return
     e.preventDefault()
-    confirmLeave(st).then(ok => { if (ok) { st.force = true; win.close() } }, err => fail(st, err))
+    leaveAll(st).then(ok => { if (ok) { st.force = true; win.close() } }, err => fail(st, err))
   })
   win.on('closed', () => { st.job?.abort(); docs.delete(id) })
   win.on('page-title-updated', e => e.preventDefault())
@@ -73,6 +78,7 @@ function createWindow(file) {
 const isDirty = st => st.editing || !!(st.html?.dirty || st.pdf?.dirty)
 const aiNow = st => (st.html ? st.html.s : st.pdf && 'pdf:' + st.pdf.rev)
 const status = st => ({
+  tab: st.tab, tabs: st.tabs.map((x, id) => ({ id, name: path.basename(x.file || ''), file: x.file, dirty: st.tabs.dirty(id) })),
   file: st.file, name: st.file && path.basename(st.file), kind: st.kind, dirty: isDirty(st), original: st.original,
   ai: !!st.aiAfter && aiNow(st) === st.aiAfter, // trang vẫn đúng như lúc AI vừa viết xong
   undo: st.html ? st.html.undoStack.length > 0 : !!st.pdf?.depth, redo: st.html ? st.html.redoStack.length > 0 : !!st.pdf?.ahead,
@@ -91,23 +97,44 @@ async function confirmLeave(st) {
   return r === 1 || (await save(st)).ok
 }
 
-async function load(st, file) {
+// Nhiều file chưa lưu thì nhờ giao diện mở từng file ra rồi mới hỏi, để người dùng thấy đang hỏi về file nào
+async function leaveAll(st) {
+  const left = st.tabs.unsaved
+  if (left.every(id => id === st.tab)) return confirmLeave(st)
+  st.win.show()
+  return new Promise(done => { st.leaving?.(false); st.leaving = done; st.win.webContents.send('leave') })
+}
+
+const view = st => ({ ...status(st), url: st.html && docUrl(st), info: st.pdf ? { ...st.pdf.info(), scan: st.pdf.isScan() } : undefined })
+async function openFile(st, file) {
+  const same = st.tabs.find(x => x.file && path.resolve(x.file).toLowerCase() === path.resolve(file).toLowerCase())
+  if (same === null) return load(st, file)
+  st.job?.abort()
+  st.tabs.enter(same)
+  // Mở lại file đang có thẻ: chương trình khác vừa đổi file mà ở đây chưa sửa gì thì đọc lại
+  if (!st.tabs.dirty(same) && (await stamp(file)) !== st.stamp) return load(st, file, true)
+  refresh(st)
+  return view(st)
+}
+
+// replace: thay nội dung thẻ đang xem thay vì mở thẻ mới
+async function load(st, file, replace) {
   const kind = kindOf(file)
   if (!kind) throw new Error('App chỉ mở được file HTML và PDF')
   const buf = await fs.readFile(file)
-  let html = null, pdf = null, info
+  let html = null, pdf = null
   if (kind === 'html') {
     const d = decodeHtml(buf)
     html = new HtmlDoc(d.text); html.bom = d.bom
   } else {
     try { pdf = new PdfDoc(new Uint8Array(buf)) } catch (e) { throw /mật khẩu/.test(e.message) ? e : new Error('File PDF này bị hỏng hoặc không đọc được') }
-    info = { ...pdf.info(), scan: pdf.isScan() }
   }
-  st.pdf?.doc.destroy()
+  const own = { aiAfter: null, file, kind, html, pdf, editing: false, signOk: false, stamp: await stamp(file), original: await hasOriginal(file) }
   st.job?.abort()
-  Object.assign(st, { aiAfter: null, file, kind, html, pdf, editing: false, signOk: false, stamp: await stamp(file), original: await hasOriginal(file) })
+  if (replace) st.pdf?.doc.destroy(); else st.tabs.add()
+  Object.assign(st, own)
   refresh(st)
-  return { ...status(st), url: html && docUrl(st), info }
+  return view(st)
 }
 
 const content = st => (st.html ? encodeHtml(st.html.source, st.html.bom) : st.pdf.save())
@@ -188,6 +215,8 @@ async function htmlToPdf(st, paper) {
 const handle = (name, fn) => ipcMain.handle(name, async (e, ...a) => {
   const st = docs.get(e.sender.id)
   if (!st) return { error: 'Cửa sổ đã đóng' }
+  // Trang của file vừa rời đi không được ghi vào file đang xem
+  if (name.startsWith('html:') && name !== 'html:bundle' && !(st.file && e.senderFrame?.url.startsWith(docUrl(st)))) return { error: 'Đã chuyển sang file khác' }
   try { return (await fn(st, ...a)) ?? null } catch (err) { console.error(name, err); return { error: err.message } }
 })
 
@@ -265,24 +294,44 @@ handle('ai:back', async st => {
 
 // Từ giao diện
 let fresh = process.argv.includes('--updated') // vừa được bộ cài mở lại sau khi cập nhật
-handle('ready', st => { const file = st.pending; st.pending = null; const updated = fresh; fresh = false; return { fonts: vietFamilies(), file, version: app.getVersion(), update, updated } })
+handle('ready', st => { const files = st.pending; st.pending = []; const updated = fresh; fresh = false; return { fonts: vietFamilies(), files, version: app.getVersion(), update, updated } })
 handle('agent', (st, msg) => ask(st, msg))
 handle('open', async (st, file) => {
   if (!file) {
-    const r = await dialog.showOpenDialog(st.win, { title: 'Mở file', filters: [{ name: 'HTML và PDF', extensions: ['html', 'htm', 'pdf'] }], properties: ['openFile'] })
+    const r = await dialog.showOpenDialog(st.win, { title: 'Mở file', filters: [{ name: 'HTML và PDF', extensions: ['html', 'htm', 'pdf'] }], properties: ['openFile', 'multiSelections'] })
     if (r.canceled) return null
-    file = r.filePaths[0]
+    await commit(st)
+    let got, bad
+    for (const f of r.filePaths) try { got = await openFile(st, f) } catch (e) { bad = e }
+    if (!got) throw bad
+    return got
   }
-  return (await confirmLeave(st)) ? load(st, file) : null
+  await commit(st)
+  return openFile(st, file)
 })
 handle('save', save)
+handle('tab:go', async (st, id) => { await commit(st); st.job?.abort(); st.tabs.enter(id); refresh(st); return view(st) })
+handle('tab:close', async (st, id) => {
+  if (id === st.tab) {
+    await commit(st)
+    if (!(await confirmLeave(st))) return null
+    st.job?.abort()
+  } else if (st.tabs.dirty(id)) throw new Error('File này chưa lưu')
+  const pdf = st.tabs.get(id)?.pdf
+  st.tabs.remove(id)
+  pdf?.doc.destroy()
+  refresh(st)
+  return view(st)
+})
+handle('leave:ask', st => commit(st)?.then(() => confirmLeave(st)) ?? confirmLeave(st))
+handle('leave:done', (st, ok) => { st.leaving?.(ok); st.leaving = null })
 handle('update:check', checkNow)
 handle('update:install', async () => {
   // Hỏi lưu ở mọi cửa sổ trước; chỉ cần một nơi chọn quay lại là chưa cài
   const all = [...docs.values()].filter(s => s.win)
-  for (const s of all) if (!(await confirmLeave(s))) return
+  for (const s of all) if (!(await leaveAll(s))) return
   for (const s of all) s.force = true
-  if (await installNow(all.map(s => s.file).filter(Boolean))) return
+  if (await installNow(all.flatMap(s => s.tabs.map(x => x.file)))) return
   for (const s of all) s.force = false
   throw new Error('Chưa cập nhật được. App vẫn dùng bình thường, hãy thử lại sau.')
 })
@@ -291,12 +340,12 @@ handle('saveAs', async st => {
   const to = await pickSave(st, st.kind, ' - bản mới')
   if (!to) return null
   await safeWrite(to, content(st), verifier(st))
-  return load(st, to)
+  return load(st, to, true)
 })
 handle('restore', async st => {
   if (await box(st, { type: 'warning', message: 'Quay lại bản gốc?', detail: 'Mọi thay đổi đã lưu trong file này sẽ mất.', buttons: ['Quay lại bản gốc', 'Không'], defaultId: 1, cancelId: 1 })) return null
   await safeWrite(st.file, await fs.readFile(originalPath(st.file)))
-  return load(st, st.file)
+  return load(st, st.file, true)
 })
 handle('export', async (st, kind, paper) => {
   await commit(st)
@@ -316,7 +365,7 @@ handle('pickImage', async st => {
 })
 handle('fullscreen', (st, on) => { st.win.setFullScreen(on) })
 handle('typing', (st, on) => { if (st.editing !== on) { st.editing = on; refresh(st) } })
-handle('pdf:page', (st, i, scale) => ({ png: st.pdf.render(i, Math.min(4, scale)), ...st.pdf.view(i) }))
+handle('pdf:page', (st, i, scale) => (!st.pdf || i >= st.pdf.count ? null : { png: st.pdf.render(i, Math.min(4, scale)), ...st.pdf.view(i) }))
 handle('pdf:check', (st, i) => (i < st.pdf.count ? { list: st.pdf.check(i) } : { done: true, fonts: st.pdf.looseFonts() }))
 const PDF_OPS = new Set(['fixIssue', 'fixAll', 'editText', 'moveText', 'addText', 'removeImage', 'placeImage', 'replaceImage', 'addImage', 'undo', 'redo'])
 handle('pdf:op', (st, name, ...a) => {
@@ -328,9 +377,10 @@ handle('pdf:op', (st, name, ...a) => {
 
 app.on('second-instance', (_e, argv) => {
   const file = argFile(argv), open = [...docs.values()].find(s => s.win)
-  if (file || !open) return createWindow(file)
+  if (!open) return createWindow(file ? [file] : [])
   if (open.win.isMinimized()) open.win.restore()
   open.win.focus()
+  if (file) open.win.webContents.send('openFile', file)
 })
 app.on('window-all-closed', () => app.quit())
 app.whenReady().then(() => {
@@ -340,6 +390,6 @@ app.whenReady().then(() => {
   session.defaultSession.setPermissionRequestHandler((_w, _p, cb) => cb(false))
   session.defaultSession.on('will-download', e => e.preventDefault())
   const first = argFile(process.argv), files = first ? [first] : takeReopen()
-  for (const f of files.length ? files : [undefined]) createWindow(f)
+  createWindow(files)
   startUpdater(u => { for (const s of docs.values()) s.win?.webContents.send('update', u) })
 })

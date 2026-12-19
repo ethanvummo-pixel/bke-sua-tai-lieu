@@ -8,11 +8,13 @@ import { assist, assistPdf } from '../src/core/ai.mjs'
 import { connect, install, NGUON, PAGES } from '../src/core/nguon-ai.mjs'
 import { AiError, aiError } from '../src/core/ai-loi.mjs'
 import { found } from './chay.mjs'
+import { Tabs } from '../src/core/the-file.mjs'
 import { store } from './thay-the.mjs'
 import { loadFonts, loadWanted, allowed, commonFonts } from './font-may.mjs'
 
 const APP = 'BKE Sửa Tài Liệu', $ = id => document.getElementById(id)
 const st = { name: null, kind: null, handle: null, html: null, pdf: null, waits: new Map(), n: 0, editing: false, assets: new Map() }
+const tabs = new Tabs(st, ['name', 'kind', 'handle', 'base', 'dir', 'html', 'pdf', 'editing', 'signOk', 'assets', 'stamp', 'original', 'aiAfter', 'aiSteps'])
 const on = { state: [], event: [] }
 let PdfDoc = null
 
@@ -31,6 +33,7 @@ const giveUp = e => { if (e.name === 'AbortError') return null; throw e }
 const isDirty = () => st.editing || !!(st.html?.dirty || st.pdf?.dirty)
 const aiNow = () => (st.html ? st.html.s : st.pdf && 'pdf:' + st.pdf.rev)
 const status = () => ({
+  tab: st.tab, tabs: tabs.map((x, id) => ({ id, name: x.name || '', file: x.name, dirty: tabs.dirty(id) })),
   file: st.name, name: st.name, kind: st.kind, dirty: isDirty(), original: st.original,
   ai: !!st.aiAfter && aiNow() === st.aiAfter,
   undo: st.html ? st.html.undoStack.length > 0 : !!st.pdf?.depth, redo: st.html ? st.html.redoStack.length > 0 : !!st.pdf?.ahead,
@@ -40,7 +43,7 @@ function refresh() {
   const s = status()
   for (const fn of on.state) fn(s)
 }
-window.addEventListener('beforeunload', e => { if (isDirty()) e.preventDefault() })
+window.addEventListener('beforeunload', e => { if (tabs.unsaved.length) e.preventDefault() })
 
 // Hộp hỏi; trả về số thứ tự nút được bấm
 function box({ message, detail = '', buttons = ['Đã hiểu'], cancelId = buttons.length - 1 }) {
@@ -60,25 +63,39 @@ async function confirmLeave() {
   return r === 1 || (r === 0 && (await save()).ok)
 }
 
+const view = () => ({ ...status(), info: st.pdf ? { ...st.pdf.info(), scan: st.pdf.isScan() } : undefined })
+// File đã có thẻ thì sang thẻ đó
+async function openFile(src) {
+  let same = null
+  for (const [id, h, base] of tabs.map((x, id) => [id, x.handle, x.base])) if ((src.handle && h && (await h.isSameEntry(src.handle).catch(() => false))) || (src.base && src.base === base)) same = id
+  if (same === null) return load(src)
+  st.job?.abort()
+  tabs.enter(same)
+  if (!tabs.dirty(same) && src.handle && stampOf(src.file) !== st.stamp) return load({ ...src, base: st.base, dir: st.dir }, true)
+  refresh()
+  return view()
+}
+
 // src: { file, handle?, base? }. base là địa chỉ để lấy hình nằm cạnh file
-async function load({ file, handle = null, base = null, dir = null }) {
+// replace: thay nội dung thẻ đang xem thay vì mở thẻ mới
+async function load({ file, handle = null, base = null, dir = null }, replace) {
   const kind = kindOf(file.name)
   if (!kind) throw new Error('Chỉ mở được file HTML và PDF')
   const buf = new Uint8Array(await file.arrayBuffer())
-  let html = null, pdf = null, info
+  let html = null, pdf = null
   if (kind === 'html') { const d = decodeHtml(buf); html = new HtmlDoc(d.text); html.bom = d.bom } else {
     PdfDoc ||= (await import('../src/core/pdf-engine.mjs')).PdfDoc
     try { pdf = new PdfDoc(buf) } catch (e) { throw /mật khẩu/.test(e.message) ? e : new Error('File PDF này bị hỏng hoặc không đọc được') }
-    info = { ...pdf.info(), scan: pdf.isScan() }
   }
-  st.pdf?.doc.destroy()
+  const own = { aiAfter: null, name: file.name, kind, handle, base, dir, html, pdf, editing: false, signOk: false, assets: new Map(), stamp: stampOf(file), original: !!(await findOriginal(handle)) }
   st.job?.abort()
-  Object.assign(st, { aiAfter: null, name: file.name, kind, handle, base, dir, html, pdf, editing: false, signOk: false, assets: new Map(), stamp: stampOf(file), original: !!(await findOriginal(handle)) })
+  if (replace) st.pdf?.doc.destroy(); else tabs.add()
+  Object.assign(st, own)
   if (html) await findAssets()
   // Đọc font ngầm nếu đã được phép, không bắt người dùng chờ mới thấy trang
   else if (!store.ready && (await allowed())) useFonts().catch(() => {})
   refresh()
-  return { ...status(), info }
+  return view()
 }
 
 // ---- Hình, kiểu dáng nằm cùng thư mục với file HTML ----
@@ -154,6 +171,8 @@ function fill(frame, html, hear) {
   })
 }
 async function showFrame(frame) {
+  // Trang của file vừa rời đi không được ghi vào file đang xem
+  if (port) { port.onmessage = null; port.close() }
   port = null
   st.reloading ??= new Promise(r => { st.reloaded = r; setTimeout(r, 10000) })
   port = await fill(frame, withAgent(local(st.html.s)), hear)
@@ -350,9 +369,9 @@ const ai = {
 }
 
 // ---- Kéo thả file vào trang ----
-let dropped = null
+let dropped = []
 function dragging(yes) { $('frame').style.pointerEvents = yes ? 'none' : ''; document.body.classList.toggle('drop', yes) }
-window.addEventListener('drop', e => { dropped = e.dataTransfer.items[0]?.getAsFileSystemHandle?.().catch(() => null); dragging(false) }, true)
+window.addEventListener('drop', e => { dropped = [...e.dataTransfer.items].map(i => i.getAsFileSystemHandle?.().catch(() => null)); dragging(false) }, true)
 window.addEventListener('dragleave', e => { if (!e.relatedTarget) dragging(false) }, true)
 document.addEventListener('fullscreenchange', () => { if (!document.fullscreenElement && document.body.classList.contains('viewing')) $('back').click() })
 
@@ -369,12 +388,16 @@ async function openAddress(url) {
     if (!(await chrome.permissions.request({ origins }))) return null
   }
   const r = await fetch(url).catch(() => { throw new Error('Không đọc được file này. Hãy bấm Mở để chọn file.') })
-  return load({ file: new File([await r.blob()], name), base: url })
+  return openFile({ file: new File([await r.blob()], name), base: url })
 }
 async function pickFile() {
   if (!window.showOpenFilePicker) throw new Error('Hãy dùng Chrome hoặc Edge trên máy tính.')
-  const got = await showOpenFilePicker({ types: [{ description: 'HTML và PDF', accept: { 'text/html': ['.html', '.htm'], 'application/pdf': ['.pdf'] } }] }).catch(giveUp)
-  return got ? load({ file: await got[0].getFile(), handle: got[0] }) : null
+  const got = await showOpenFilePicker({ multiple: true, types: [{ description: 'HTML và PDF', accept: { 'text/html': ['.html', '.htm'], 'application/pdf': ['.pdf'] } }] }).catch(giveUp)
+  if (!got) return null
+  let last, bad
+  for (const handle of got) try { last = await openFile({ file: await handle.getFile(), handle }) } catch (e) { bad = e }
+  if (!last) throw bad
+  return last
 }
 
 // Lỗi được trả về thành chữ để giao diện hiện cho người dùng, như trong app
@@ -384,15 +407,29 @@ const manifest = chrome.runtime.getManifest()
 
 window.bke = {
   ...Object.fromEntries(Object.entries(ai).map(([k, fn]) => [k, call(fn)])),
-  ready: call(() => ({ fonts: commonFonts(), file: location.hash.length > 1 ? decodeURIComponent(location.hash.slice(1)) : null, version: manifest.version, update: { state: 'idle' } })),
+  ready: call(() => ({ fonts: commonFonts(), files: location.hash.length > 1 ? [decodeURIComponent(location.hash.slice(1))] : [], version: manifest.version, update: { state: 'idle' } })),
   agent: call(ask),
   open: call(async x => {
-    if (!(await confirmLeave())) return null
+    await commit()
     if (!x) return pickFile()
     if (typeof x === 'string') return openAddress(x)
     const handle = await x.handle
-    return load({ file: x.file, handle: handle?.kind === 'file' ? handle : null })
+    return openFile({ file: x.file, handle: handle?.kind === 'file' ? handle : null })
   }),
+  tabGo: call(async id => { await commit(); st.job?.abort(); tabs.enter(id); refresh(); return view() }),
+  tabClose: call(async id => {
+    if (id === st.tab) {
+      await commit()
+      if (!(await confirmLeave())) return null
+      st.job?.abort()
+    } else if (tabs.dirty(id)) throw new Error('File này chưa lưu')
+    const pdf = tabs.get(id)?.pdf
+    tabs.remove(id)
+    pdf?.doc.destroy()
+    refresh()
+    return view()
+  }),
+  onOpenFile: () => {}, onLeave: () => {},
   frame: showFrame,
   save,
   saveAs: call(async () => {
@@ -401,14 +438,14 @@ window.bke = {
     if (!h) return null
     const data = content()
     verify(data); await writeTo(h, data)
-    return load({ file: await h.getFile(), handle: h, base: st.base, dir: st.dir })
+    return load({ file: await h.getFile(), handle: h, base: st.base, dir: st.dir }, true)
   }),
   restore: call(async () => {
     if (await box({ message: 'Quay lại bản gốc?', detail: 'Mọi thay đổi đã lưu trong file này sẽ mất.', buttons: ['Quay lại bản gốc', 'Không'] })) return null
     const o = await findOriginal(st.handle)
     if (!o) throw new Error('Không còn giữ bản gốc của file này')
     await writeTo(st.handle, o.data)
-    return load({ file: await st.handle.getFile(), handle: st.handle, base: st.base, dir: st.dir })
+    return load({ file: await st.handle.getFile(), handle: st.handle, base: st.base, dir: st.dir }, true)
   }),
   exportAs: call(async (kind, paper) => {
     await commit()
@@ -427,7 +464,7 @@ window.bke = {
   }),
   fullscreen: call(yes => (yes ? document.documentElement.requestFullscreen() : document.fullscreenElement && document.exitFullscreen())),
   typing: call(yes => { if (st.editing !== yes) { st.editing = yes; refresh() } }),
-  pdfPage: call(async (i, scale) => { await breathe(); return { png: st.pdf.render(i, Math.min(4, scale)), ...st.pdf.view(i) } }),
+  pdfPage: call(async (i, scale) => { await breathe(); return !st.pdf || i >= st.pdf.count ? null : { png: st.pdf.render(i, Math.min(4, scale)), ...st.pdf.view(i) } }),
   pdfCheck: call(async i => { await breathe(); return i < st.pdf.count ? { list: st.pdf.check(i) } : { done: true, fonts: st.pdf.looseFonts() } }),
   pdfOp: call(pdfOp),
   bundle: call(async () => {
@@ -442,7 +479,7 @@ window.bke = {
     await ask({ cmd: 'patch', patch: localPatch(r.patch) })
     return { failed: got.failed, left: st.html.external().length }
   }),
-  pathOf: file => ({ file, handle: dropped }),
+  pathOf: (file, k = 0) => ({ file, handle: dropped[k] }),
   onState: fn => on.state.push(fn), onEvent: fn => on.event.push(fn), onUpdate: () => {},
   checkUpdate: call(() => ({ text: '' })), installUpdate: call(() => {}), openOutside: call(() => {}),
 }
