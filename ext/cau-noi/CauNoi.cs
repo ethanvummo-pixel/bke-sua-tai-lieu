@@ -8,6 +8,7 @@ using System.Drawing;
 using System.IO;
 using System.IO.Compression;
 using System.Reflection;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
@@ -81,6 +82,57 @@ static class CauNoi
         Xoa(TienIch);
         foreach (string f in new[] { Ten + ".json", "Cau-noi-Claude.exe", "Cau-noi-AI.exe" }) { string p = Path.Combine(thuMuc, f); if (File.Exists(p)) File.Delete(p); }
         if (Directory.Exists(thuMuc) && Directory.GetFileSystemEntries(thuMuc).Length == 0) Directory.Delete(thuMuc);
+    }
+
+    // ---- Mở trang tiện ích ----
+    // Chrome không nhận địa chỉ chrome:// từ chương trình khác, nên làm đúng như người dùng: dán vào thanh địa chỉ rồi nhấn Enter.
+    // Chỉ gõ phím khi cửa sổ trình duyệt vừa mở đang ở trước mặt; không chắc thì thôi, để người dùng tự dán
+    delegate bool XemCuaSo(IntPtr h, IntPtr l);
+    [DllImport("user32.dll")] static extern bool EnumWindows(XemCuaSo f, IntPtr l);
+    [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowText(IntPtr h, StringBuilder s, int n);
+
+    static string TieuDe(IntPtr h) { var s = new StringBuilder(300); GetWindowText(h, s, s.Capacity); return s.ToString(); }
+    static string ChuongTrinh(IntPtr h)
+    {
+        uint pid;
+        GetWindowThreadProcessId(h, out pid);
+        try { using (Process p = Process.GetProcessById((int)pid)) return p.ProcessName; } catch (Exception) { return ""; }
+    }
+    static void Cho(int ms) { for (int t = 0; t < ms; t += 20) { Application.DoEvents(); Thread.Sleep(20); } }
+
+    internal static void Chep(string t) { for (int i = 0; i < 5; i++) try { Clipboard.SetText(t); return; } catch (Exception) { Thread.Sleep(80); } }
+
+    internal static bool MoTrang(string exe, string thamSo, string diaChi)
+    {
+        var cu = new HashSet<IntPtr>();
+        EnumWindows((h, l) => { cu.Add(h); return true; }, IntPtr.Zero);
+        Chep(diaChi);
+        using (Process.Start(exe, thamSo)) { }
+        string ten = Path.GetFileNameWithoutExtension(exe), truoc = null;
+        IntPtr moi = IntPtr.Zero;
+        // Đợi cửa sổ mới ra trước mặt và tiêu đề đứng yên, tức là đã sẵn sàng nhận phím
+        for (int t = 0, yen = 0; t < 12000 && yen < 500; t += 100)
+        {
+            Cho(100);
+            IntPtr h = GetForegroundWindow();
+            string d = TieuDe(h);
+            bool dung = !cu.Contains(h) && d != "" && string.Equals(ChuongTrinh(h), ten, StringComparison.OrdinalIgnoreCase);
+            yen = dung && h == moi && d == truoc ? yen + 100 : 0;
+            moi = dung ? h : IntPtr.Zero; truoc = d;
+        }
+        for (int lan = 0; lan < 2 && moi != IntPtr.Zero; lan++)
+        {
+            foreach (string phim in new[] { "^l", "^v", "{ENTER}" })
+            {
+                if (GetForegroundWindow() != moi) return false;
+                SendKeys.SendWait(phim);
+                Cho(150);
+            }
+            for (int t = 0; t < 2500; t += 100) { if (TieuDe(moi) != truoc) return true; Cho(100); }
+        }
+        return false;
     }
 
     internal static string TimTrinhDuyet(out string ten)
@@ -273,8 +325,6 @@ class CuaSo : Form
         return b;
     }
     void Buoc(string so, string t) { Chu(so, dam, 28, 30, xanh); y = Chu(t, to, 58, 520, Color.Black).Bottom + P(8); }
-    static void Chep(string t) { for (int i = 0; i < 5; i++) try { Clipboard.SetText(t); return; } catch (Exception) { Thread.Sleep(80); } }
-
     public CuaSo()
     {
         using (Graphics g = CreateGraphics()) k = g.DpiX / 96f;
@@ -284,14 +334,26 @@ class CuaSo : Form
         y = P(22);
         y = Chu("Đã cài xong phần trên máy", new Font("Segoe UI", 18f, FontStyle.Bold), 26, 560, xanh).Bottom + P(4);
         y = Chu("Đã từng cài tiện ích bằng file này thì chỉ cần đóng cửa sổ, bấm lại biểu tượng BKE trên " + ten + ". Cài lần đầu thì làm thêm ba bước:", to, 28, 560, Color.DimGray).Bottom + P(16);
-        Buoc("1", "Bấm nút dưới đây. Khi " + ten + " mở ra, nhấn Ctrl + V vào thanh địa chỉ rồi nhấn Enter.");
-        Nut("Mở " + ten, 58, 200, true, (s, e) => { Chep(ten == "Edge" ? "edge://extensions" : "chrome://extensions"); if (exe != null) Process.Start(exe, "--new-window about:blank"); });
-        y += P(54);
+        Buoc("1", "Bấm nút dưới đây và chờ vài giây, trang Tiện ích của " + ten + " sẽ tự hiện ra.");
+        Button m = null;
+        Label bao = null;
+        m = Nut("Mở trang Tiện ích", 58, 200, true, (s, e) =>
+        {
+            m.Enabled = false; m.Text = "Đang mở..."; bao.Text = "";
+            // Nằm gọn ở góc để còn đọc được hai bước sau
+            Rectangle r = Screen.FromControl(this).WorkingArea;
+            Location = new Point(r.Right - Width - P(12), r.Bottom - Height - P(12)); TopMost = true;
+            bool duoc = exe != null && CauNoi.MoTrang(exe, "--new-window", ten == "Edge" ? "edge://extensions" : "chrome://extensions");
+            if (duoc) CauNoi.Chep(CauNoi.TienIch);
+            bao.Text = duoc ? "Đã mở. Làm tiếp bước 2." : exe == null ? "Máy chưa có Chrome hoặc Edge." : "Nhấn Ctrl + V vào thanh địa chỉ rồi Enter.";
+            m.Enabled = true; m.Text = "Mở trang Tiện ích";
+        });
+        y += P(10); bao = Chu("", new Font("Segoe UI", 10.5f), 270, 330, xanh); y += P(44);
         Buoc("2", "Bật \"Chế độ dành cho nhà phát triển\" (Developer mode).");
         y += P(8);
-        Buoc("3", "Bấm nút dưới đây, rồi bấm \"Tải tiện ích đã giải nén\" (Load unpacked) trên " + ten + ". Nhấn Ctrl + V vào ô Thư mục, nhấn Enter.");
+        Buoc("3", "Bấm \"Tải tiện ích đã giải nén\" (Load unpacked). Nhấn Ctrl + V vào ô Thư mục, rồi bấm Chọn thư mục. Đường dẫn đã chép sẵn; dán không được thì bấm nút này:");
         Button c = null;
-        c = Nut("Chép đường dẫn", 58, 200, true, (s, e) => { Chep(CauNoi.TienIch); c.Text = "Đã chép"; });
+        c = Nut("Chép lại đường dẫn", 58, 200, false, (s, e) => { CauNoi.Chep(CauNoi.TienIch); c.Text = "Đã chép"; });
         y += P(62);
         Nut("Xong", 388, 100, false, (s, e) => Close());
         Nut("Gỡ bỏ", 498, 90, false, (s, e) =>
