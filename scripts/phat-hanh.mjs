@@ -21,7 +21,8 @@ const tested = fs.existsSync(path.join(root, 'test'))
 // Đóng gói và kiểm tra phần lõi không phụ thuộc nhau nên chạy cùng lúc
 await Promise.all([job(['node_modules/electron-builder/cli.js', '--win', 'nsis', '--publish', 'never']), tested && job(['--test', 'test/*.test.mjs'])])
 if (tested) {
-  run(process.execPath, ['test/e2e/run.mjs'], { env: { ...process.env, BKE_EXE: path.join(root, 'dist/win-unpacked', pkg.build.productName + '.exe') } })
+  // Các bài này điều khiển cửa sổ thật nên phải chạy lần lượt
+  for (const t of ['run', 'kham-loi', 'mo-lai']) run(process.execPath, [`test/e2e/${t}.mjs`], { env: { ...process.env, BKE_EXE: path.join(root, 'dist/win-unpacked', pkg.build.productName + '.exe') } })
 } else console.warn('Không có thư mục test: bỏ qua phần kiểm tra')
 
 const exe = `dist/Cai-dat-BKE-Sua-Tai-Lieu-${pkg.version}.exe`

@@ -44,10 +44,30 @@ svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:2;stroke-l
 body.viewing #viewbar{display:flex}
 body.viewing #bar{display:none}
 body.viewing #pdf{background:#2b3533}
+body.phone #stage{background:#dfe5e3}
 body.phone main{display:grid;place-items:center;background:#dfe5e3}
 body.phone #frame{width:390px;height:min(844px,calc(100% - 28px));border:9px solid #20302e;border-radius:26px;box-sizing:content-box;max-height:calc(100% - 46px)}
 
-main{flex:1;min-height:0;position:relative}
+#stage{flex:1;min-height:0;display:flex}
+main{flex:1;min-width:0;min-height:0;position:relative;overflow:hidden}
+#panel{width:340px;flex:none;display:flex;flex-direction:column;background:#fff;border-left:1px solid var(--line)}
+#panel header{display:flex;align-items:center;justify-content:space-between;padding:12px 12px 0 16px}
+#panel h2{margin:0;font-size:19px;color:var(--teal)}
+#panel header button{border:0;font-size:24px}
+#panelSum{margin:6px 16px 10px;color:var(--soft)}
+#issues{flex:1;overflow:auto;padding:0 12px 12px}
+#panel footer{padding:10px 16px;border-top:1px solid #e6ecea}
+.issue{padding:12px;margin-bottom:8px;border:1px solid var(--line);border-radius:8px;cursor:pointer}
+.issue:hover{border-color:var(--sel)}
+.issue.on{border-color:var(--sel);background:#f3f8fd}
+.issue h3{margin:0 0 3px;font-size:15px}
+.issue p{margin:0;color:var(--soft);font-size:14px;overflow-wrap:anywhere}
+.issue .quote{color:var(--ink);margin-top:4px}
+.issue .acts{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}
+.issue.done{border-color:#4a9e42;background:#f1f9f0}
+#checkCount{min-width:22px;height:22px;padding:0 6px;border-radius:11px;background:#b3261e;color:#fff;font-size:13px;line-height:22px;text-align:center}
+#check.on{background:#d9ebe8}
+body.viewing #panel{display:none}
 #frame{width:100%;height:100%;border:0;background:#fff;display:block}
 #empty{height:100%;display:grid;place-content:center;justify-items:center;text-align:center;gap:6px;padding:24px}
 #empty h1{font-size:30px;margin:0;color:var(--teal)}

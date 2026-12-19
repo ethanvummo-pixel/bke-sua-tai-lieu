@@ -16,6 +16,8 @@ Sau khi cài, app tự tải bản mới và hiện nút để cập nhật.
 - Thêm, thay, kéo to nhỏ hình. Kéo khung chữ sang chỗ khác.
 - Xem trước trên máy tính và điện thoại.
 - Xuất HTML sang PDF và PDF sang HTML.
+- Khám lỗi: tìm chữ đè hình, chữ tràn khung, font thiếu dấu, chữ kiểu cũ (.VnTime, VNI), hình mất, và sửa giúp.
+- Gom font, trang trí và hình vào trong file HTML để mở được khi không có mạng.
 - Giữ lại bản gốc ở lần lưu đầu tiên.
 
 Chưa làm được: sửa chữ trong PDF scan, sửa phần HTML do JavaScript tự tạo.

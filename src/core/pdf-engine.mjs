@@ -2,6 +2,7 @@
 import fs from 'node:fs'
 import * as mupdf from 'mupdf'
 import { faceForPdf, pickFace, cleanName } from './fonts.mjs'
+import { oldKind, recode } from './vietnamese.mjs'
 import { findDo, mul, inv, num, unitBox } from './pdf-content.mjs'
 
 const RGB = mupdf.ColorSpace.DeviceRGB
@@ -18,10 +19,14 @@ const sameStyle = (a, b) => a.font === b.font && a.size === b.size && a.color ==
 
 export class PdfDoc {
   constructor(data) {
+    mupdf.emptyStore()
+    this.base = data
     this.doc = mupdf.Document.openDocument(data, 'application/pdf')
     if (this.doc.needsPassword()) throw new Error('File PDF này có mật khẩu. Hãy gỡ mật khẩu rồi mở lại.')
     this.fonts = new Map(); this.refs = new Map(); this.pages = new Map()
     this.rev = 0; this.depth = 0; this.ahead = 0; this.savedAt = 0; this.missing = new Set(); this.touchedFonts = false
+    // Sổ thao tác: thư viện không hoàn tác được qua một lần lưu, nên phải tự chạy lại khi cần
+    this.log = []; this.floor = 0; this.redoable = 0; this.replaying = false
     this.doc.enableJournal()
   }
 
@@ -146,7 +151,7 @@ export class PdfDoc {
         lines, chars, box, text: chars.map(c => c.c).join(''), align: centered ? 'center' : 'left',
         leading: lines.length > 1 ? (lines.at(-1).y - lines[0].y) / (lines.length - 1) : main.size * 1.35,
         style: { size: main.size, color: main.color, bold: main.bold, italic: main.italic, shown: face?.family || cleanName(main.name) },
-        old: /^(\.?vn|vni)/i.test(cleanName(main.name)),
+        old: oldKind(main.name), font: main.name,
       }
     })
   }
@@ -181,23 +186,55 @@ export class PdfDoc {
     return out
   }
 
-  #op(name, fn) {
-    this.doc.beginOperation(name)
+  #op(method, args, fn) {
+    this.doc.beginOperation(method)
     let r
     try { r = fn() } catch (e) {
       this.doc.endOperation(); this.doc.undo(); this.#reset()
       throw e
     }
     this.doc.endOperation()
-    if (this.savedAt > this.depth) this.savedAt = -1
-    this.depth++; this.ahead = 0
+    if (!this.replaying && this.savedAt > this.depth) this.savedAt = -1
+    if (!this.replaying) { this.log.length = this.depth; this.log.push([method, args]); this.ahead = 0 }
+    this.depth++; this.redoable = 0
     this.#reset()
     return { rev: this.rev, ...r }
   }
-  #reset() { this.pages.clear(); this.rev++ }
+  // Bộ đệm của thư viện đầy lên thì mọi thao tác chậm hẳn, nên dọn định kỳ
+  #reset() { this.pages.clear(); if (++this.rev % 20 === 0) mupdf.emptyStore() }
 
-  undo() { if (!this.depth) return { empty: true }; this.doc.undo(); this.depth--; this.ahead++; this.refs.clear(); this.#reset(); return { rev: this.rev } }
-  redo() { if (!this.ahead) return { empty: true }; this.doc.redo(); this.depth++; this.ahead--; this.refs.clear(); this.#reset(); return { rev: this.rev } }
+  // Lấy nội dung hiện tại; sau lệnh này thư viện không lùi được các bước cũ nữa
+  #bytes() {
+    const b = this.doc.saveToBuffer('compress').asUint8Array().slice()
+    this.floor = this.depth; this.redoable = 0
+    return b
+  }
+
+  #replay([method, args]) {
+    this.replaying = true
+    try { this[method](...args) } finally { this.replaying = false }
+  }
+
+  undo() {
+    if (!this.depth) return { empty: true }
+    if (this.depth > this.floor) { this.doc.undo(); this.depth--; this.redoable++ } else {
+      // Lùi qua một lần lưu: dựng lại từ file lúc mở và chạy lại các bước còn giữ
+      const keep = this.depth - 1, old = this.doc
+      this.doc = mupdf.Document.openDocument(this.base, 'application/pdf')
+      this.doc.enableJournal()
+      old.destroy()
+      this.depth = 0; this.floor = 0; this.redoable = 0; this.refs.clear(); this.#reset()
+      for (const x of this.log.slice(0, keep)) this.#replay(x)
+    }
+    this.ahead++; this.refs.clear(); this.#reset()
+    return { rev: this.rev }
+  }
+  redo() {
+    if (!this.ahead) return { empty: true }
+    if (this.redoable) { this.doc.redo(); this.depth++; this.redoable-- } else this.#replay(this.log[this.depth])
+    this.ahead--; this.refs.clear(); this.#reset()
+    return { rev: this.rev }
+  }
 
   #face(face) {
     const key = face.file + '#' + face.index
@@ -327,6 +364,7 @@ export class PdfDoc {
     try {
       return this.#withPage(at, p => {
         const b = p.getBounds(), keep = t.lines.map(l => [l.box[0], l.y - l.size * 0.9, l.box[2], l.y + l.size * 0.3])
+        this.#dropLayers(p, this.#layers(p).filter(l => !touch(l.box, t.box)))
         p.createAnnotation('Redact').setRect([b[0] - 5, b[1] - 5, b[2] + 5, b[3] + 5])
         p.applyRedactions(false, 1, 2, 1)
         const st = p.toStructuredText('preserve-whitespace'), own = new Set(t.lines.flatMap(l => l.chars.map(c => c.x.toFixed(1) + ',' + c.y.toFixed(1))))
@@ -356,9 +394,31 @@ export class PdfDoc {
         const form = this.doc.newDictionary()
         form.put('Type', this.doc.newName('XObject')); form.put('Subtype', this.doc.newName('Form')); form.put('BBox', media)
         if (!res.isNull()) form.put('Resources', res)
+        const q = unitBox(mul([t.box[2] - t.box[0], 0, 0, t.box[3] - t.box[1], t.box[0], t.box[1]], inv(p.getTransform()))), box = this.doc.newArray()
+        for (const v of q) box.push(v)
+        form.put('BKEBox', box)
         return this.doc.addStream(bytes(this.#contents(o)), form)
       })
     } finally { this.doc.deletePage(at) }
+  }
+
+  // Các lớp chữ do lần dời trước tạo ra, kèm khung hiện tại của từng lớp
+  #layers(page) {
+    const o = page.getObject(), xo = o.getInheritable('Resources').get('XObject'), s = this.#contents(o), m = page.getTransform()
+    if (xo.isNull()) return []
+    return findDo(s).flatMap(d => {
+      const ref = xo.get(d.name), b = ref.isNull() ? ref : ref.get('BKEBox')
+      if (b.isNull() || !b.isArray()) return []
+      const [x, y, X, Y] = [0, 1, 2, 3].map(k => b.get(k).asNumber()), [, , , , e, f] = d.ctm
+      return [{ ...d, ref, box: unitBox(mul([X - x, 0, 0, Y - y, x + e, y + f], m)) }]
+    })
+  }
+  #dropLayers(page, list) {
+    if (!list.length) return
+    const o = page.getObject()
+    let s = this.#contents(o)
+    for (const l of [...list].sort((a, b) => b.from - a.from)) s = s.slice(0, l.from) + s.slice(l.to)
+    o.put('Contents', this.doc.addStream(bytes(s), {}))
   }
 
   moveText(i, n, dx, dy, rev) {
@@ -366,11 +426,24 @@ export class PdfDoc {
     const t = this.items(i).texts[n]
     if (!t) throw new Error('Không tìm thấy đoạn chữ này')
     let ok = true
-    const r = this.#op('Dời chữ', () => {
+    const same = l => l.box.every((v, k) => Math.abs(v - t.box[k]) < 1.5)
+    const r = this.#op('moveText', [i, n, dx, dy], () => {
+      // Đã từng dời: chỉ đổi vị trí của lớp có sẵn, không bọc thêm lớp mới
+      const again = this.#withPage(i, page => {
+        const l = this.#layers(page).find(same)
+        if (!l) return false
+        const m = inv(page.getTransform())
+        this.#dropLayers(page, [l])
+        this.#append(page, `q 1 0 0 1 ${num(l.ctm[4] + dx * m[0] + dy * m[2])} ${num(l.ctm[5] + dx * m[1] + dy * m[3])} cm /${l.name} Do Q\n`)
+        return true
+      })
+      if (again) return { near: [t.box[0] + dx, t.box[1] + dy] }
       const form = this.#lift(i, t)
       if (!form) { ok = false; return {} }
       this.#withPage(i, page => {
         this.#erase(page, t)
+        const inside = l => l.box[0] > t.box[0] - 2 && l.box[1] > t.box[1] - 2 && l.box[2] < t.box[2] + 2 && l.box[3] < t.box[3] + 2
+        this.#dropLayers(page, this.#layers(page).filter(inside)) // lớp cũ giờ đã rỗng
         const name = this.#resource(page.getObject(), 'XObject', 'BKET', form), m = inv(page.getTransform())
         this.#append(page, `q 1 0 0 1 ${num(dx * m[0] + dy * m[2])} ${num(dx * m[1] + dy * m[3])} cm /${name} Do Q\n`)
       })
@@ -378,13 +451,113 @@ export class PdfDoc {
     })
     if (ok) return r
     // Không tách được thì viết lại bằng font trên máy
-    this.undo(); this.ahead = 0
+    this.undo(); this.ahead = 0; this.log.length = this.depth; this.redoable = 0
     return this.editText(i, n, { text: t.text, dx, dy })
   }
 
   #erase(page, t) {
     for (const l of t.lines) page.createAnnotation('Redact').setRect([l.box[0] + 0.2, l.y - l.size * 0.4, l.box[2] - 0.2, l.y - l.size * 0.1])
     page.applyRedactions(false, 0, 0, 0)
+  }
+
+  // ---- Khám lỗi ----
+  #lineBoxes(i) {
+    return this.items(i).texts.flatMap((t, n) => t.lines.map(l => ({ n, text: l.chars.map(c => c.c).join(''), box: [l.box[0], l.y - l.size * 0.72, l.box[2], l.y + l.size * 0.06] })))
+  }
+  #clash(lines, images) {
+    const area = b => Math.max(0, b[2] - b[0]) * Math.max(0, b[3] - b[1]), cross = (a, b) => [Math.max(a[0], b[0]), Math.max(a[1], b[1]), Math.min(a[2], b[2]), Math.min(a[3], b[3])]
+    const out = []
+    lines.forEach((a, k) => {
+      for (const b of lines.slice(k + 1)) {
+        if (a.n === b.n) continue
+        const c = cross(a.box, b.box), h = Math.min(a.box[3] - a.box[1], b.box[3] - b.box[1])
+        // Hai chữ giống hệt chồng nhau là cách tạo nét đậm, không phải lỗi
+        if (c[2] - c[0] > 2 && c[3] - c[1] > h * 0.25 && a.text !== b.text) out.push({ type: 'chu', n: b.n, other: a.box, text: b.text, over: a.text })
+      }
+      for (const m of images) {
+        const part = area(cross(a.box, m)) / area(a.box)
+        if (part > 0.08 && part < 0.92) out.push({ type: 'hinh', n: a.n, other: m, text: a.text })
+      }
+    })
+    return out
+  }
+
+  check(i) {
+    const { texts, images } = this.items(i), { w, h } = this.#size(i), lines = this.#lineBoxes(i), out = [], seen = new Set()
+    const pics = images.map(m => m.box).filter(b => (b[2] - b[0]) * (b[3] - b[1]) > 400 && (b[2] - b[0]) * (b[3] - b[1]) < w * h * 0.85)
+    const push = (type, n, o) => { const key = `${i}:${type}:${n}`; if (!seen.has(key)) { seen.add(key); out.push({ key, page: i, type, n, box: texts[n]?.box, ...o }) } }
+    for (const c of this.#clash(lines, pics)) push(c.type, c.n, { text: c.text, over: c.over, fix: true })
+    for (const l of lines) if (l.box[2] > w + 3 || l.box[0] < -3 || l.box[3] > h + 3 || l.box[1] < -3) push('ngoai', l.n, { text: l.text, fix: true })
+    const old = texts.map((t, n) => [t, n]).filter(([t]) => t.old)
+    if (old.length) push('cu', old[0][1], { text: recode(old[0][0].text, old[0][0].old, old[0][0].font), count: old.length, fix: true })
+    texts.forEach((t, n) => { if (/\ufffd/.test(t.text)) push('mat', n, { text: t.text }) })
+    return out
+  }
+
+  // Font không nằm trong file: máy khác mở ra sẽ thấy font khác
+  looseFonts() {
+    const bad = new Set(), std = /^(Times|Helvetica|Courier|Symbol|ZapfDingbats)/
+    for (let i = 0; i < this.count; i++) this.#withPage(i, p => {
+      const f = p.getObject().getInheritable('Resources').get('Font')
+      if (f.isNull()) return
+      f.forEach(v => {
+        const d = v.get('DescendantFonts').isArray() ? v.get('DescendantFonts').get(0) : v, name = v.get('BaseFont')
+        if (!name.isName() || (v.get('Subtype').isName() && v.get('Subtype').asName() === 'Type3')) return
+        const de = d.get('FontDescriptor')
+        if (!std.test(name.asName()) && (de.isNull() || ['FontFile', 'FontFile2', 'FontFile3'].every(k => de.get(k).isNull()))) bad.add(cleanName(name.asName()))
+      })
+    })
+    return [...bad]
+  }
+
+  // Tìm chỗ trống gần nhất: vùng chỉ có một màu nền, không chữ, không hình, không nét vẽ
+  #emptySpot(i, t) {
+    return this.#withPage(i, page => {
+      const pix = page.toPixmap(mupdf.Matrix.identity, RGB, false, true), b = page.getBounds(), w = pix.getWidth(), h = pix.getHeight(), px = pix.getPixels(), step = pix.getStride()
+      // Bảng cộng dồn số điểm khác màu với điểm kế bên, để xét một vùng chỉ tốn vài phép tính
+      const sum = new Uint32Array((w + 1) * (h + 1)), at = (x, y) => y * step + x * 3
+      const differ = (p, q) => Math.abs(px[p] - px[q]) + Math.abs(px[p + 1] - px[q + 1]) + Math.abs(px[p + 2] - px[q + 2]) > 18
+      for (let y = 0; y < h; y++) for (let x = 0, row = 0; x < w; x++) {
+        const p = at(x, y)
+        if ((x + 1 < w && differ(p, at(x + 1, y))) || (y + 1 < h && differ(p, at(x, y + 1)))) row++
+        sum[(y + 1) * (w + 1) + x + 1] = sum[y * (w + 1) + x + 1] + row
+      }
+      const bright = (r, g, c) => (r * 0.3 + g * 0.59 + c * 0.11) / 255, ink = bright(...unhex(t.style.color).map(v => v * 255))
+      const box = [t.box[0] - b[0], t.box[1] - b[1], t.box[2] - b[0], t.box[3] - b[1]], gap = Math.max(3, t.style.size * 0.25)
+      const free = (dx, dy) => {
+        const x0 = Math.floor(box[0] + dx - gap), y0 = Math.floor(box[1] + dy - gap), x1 = Math.ceil(box[2] + dx + gap), y1 = Math.ceil(box[3] + dy + gap)
+        if (x0 < 4 || y0 < 4 || x1 > w - 4 || y1 > h - 4) return false
+        if (sum[y1 * (w + 1) + x1] - sum[y0 * (w + 1) + x1] - sum[y1 * (w + 1) + x0] + sum[y0 * (w + 1) + x0]) return false
+        const p = at(x0, y0)
+        return Math.abs(bright(px[p], px[p + 1], px[p + 2]) - ink) > 0.35
+      }
+      const spots = []
+      for (let dy = -300; dy <= 300; dy += 3) for (let dx = -300; dx <= 300; dx += 6) spots.push([dx, dy])
+      // Chữ ở ngoài trang có thể phải dời xa hơn lưới tìm
+      const inX = Math.max(0, 12 - box[0]) - Math.max(0, box[2] - (w - 12)), inY = Math.max(0, 12 - box[1]) - Math.max(0, box[3] - (h - 12))
+      if (inX || inY) for (let d = -150; d <= 150; d += 3) spots.push([inX, inY + d])
+      // Ưu tiên dời lên xuống, ít lệch ngang
+      spots.sort((p, q) => Math.hypot(p[0] * 1.5, p[1]) - Math.hypot(q[0] * 1.5, q[1]))
+      const found = spots.find(s => free(...s)) || null
+      pix.destroy()
+      return found
+    })
+  }
+
+  // Sửa một lỗi; trả về số bước để giao diện có thể trả lại như cũ
+  fixIssue({ page: i, type, n }) {
+    const start = this.depth
+    if (type === 'cu') {
+      for (let k = 0; k < this.items(i).texts.length; k++) {
+        const t = this.items(i).texts[k]
+        if (t.old) { const serif = /time|book|garamond|schoolbook|century/i.test(t.font); this.editText(i, k, { text: recode(t.text, t.old, t.font), style: { family: serif ? 'Times New Roman' : 'Arial', bold: t.style.bold, italic: t.style.italic } }) }
+      }
+      return { steps: this.depth - start, rev: this.rev }
+    }
+    const t = this.items(i).texts[n], to = this.#emptySpot(i, t)
+    if (!to) return { steps: 0, rev: this.rev }
+    const r = this.moveText(i, n, ...to)
+    return { steps: this.depth - start, rev: this.rev, near: r.near }
   }
 
   #check(rev) { if (rev !== undefined && rev !== this.rev) throw new Error('Trang vừa thay đổi, hãy bấm lại vào chỗ cần sửa') }
@@ -394,7 +567,8 @@ export class PdfDoc {
     const { texts } = this.items(i), t = texts[n]
     if (!t) throw new Error('Không tìm thấy đoạn chữ này')
     this.missing.clear()
-    return this.#op('Sửa chữ', () => this.#withPage(i, page => {
+    const { text: given } = arguments[2]
+    return this.#op('editText', [i, n, { text: given, style, align, dx, dy }], () => this.#withPage(i, page => {
       const b = page.getBounds()
       this.#erase(page, t)
       text = text.replace(/\r/g, '')
@@ -421,7 +595,7 @@ export class PdfDoc {
 
   addText(i, x, y, text, style = {}) {
     const st = { size: 14, color: '#000000', family: 'Segoe UI', bold: false, italic: false, ...style }
-    return this.#op('Thêm chữ', () => this.#withPage(i, page => {
+    return this.#op('addText', [i, x, y, text, style], () => this.#withPage(i, page => {
       const b = page.getBounds(), w = Math.max(60, b[2] - 12 - x)
       const box = this.#draw(page, this.#layout(this.#measure([...text].map(c => ({ c, st }))), w), x, y + st.size * 0.9, w, 'left', st.size * 1.35)
       return { box, near: box && [box[0], box[1]] }
@@ -443,13 +617,13 @@ export class PdfDoc {
 
   removeImage(i, n, rev) {
     const m = this.#image(i, n, rev)
-    return this.#op('Xóa hình', () => this.#withPage(i, p => { this.#writeContents(p, m, ' ') }))
+    return this.#op('removeImage', [i, n], () => this.#withPage(i, p => { this.#writeContents(p, m, ' ') }))
   }
 
   // Đặt hình vào khung mới; hình được đưa lên trên cùng của trang
   placeImage(i, n, box, rev) {
     const m = this.#image(i, n, rev)
-    return this.#op('Di chuyển hình', () => this.#withPage(i, page => {
+    return this.#op('placeImage', [i, n, box], () => this.#withPage(i, page => {
       this.#writeContents(page, m, ' ')
       const name = this.#resource(page.getObject(), 'XObject', 'BKEI', m.ref), o = m.box
       const sx = (box[2] - box[0]) / (o[2] - o[0]), sy = (box[3] - box[1]) / (o[3] - o[1])
@@ -461,7 +635,7 @@ export class PdfDoc {
 
   replaceImage(i, n, data, rev) {
     const m = this.#image(i, n, rev)
-    return this.#op('Thay hình', () => this.#withPage(i, page => {
+    return this.#op('replaceImage', [i, n, data], () => this.#withPage(i, page => {
       const img = new mupdf.Image(data), ref = this.doc.addImage(img)
       const bw = Math.hypot(m.ctm[0], m.ctm[1]), bh = Math.hypot(m.ctm[2], m.ctm[3]), r = img.getWidth() / img.getHeight()
       const sx = Math.min(1, (bh * r) / bw), sy = Math.min(1, bw / r / bh)
@@ -471,7 +645,7 @@ export class PdfDoc {
   }
 
   addImage(i, x, y, data) {
-    return this.#op('Chèn hình', () => this.#withPage(i, page => {
+    return this.#op('addImage', [i, x, y, data], () => this.#withPage(i, page => {
       const img = new mupdf.Image(data), b = page.getBounds(), name = this.#resource(page.getObject(), 'XObject', 'BKEI', this.doc.addImage(img))
       const r = img.getWidth() / img.getHeight(), w = Math.min((b[2] - b[0]) * 0.4, img.getWidth() * 0.75), h = w / r
       x = Math.max(b[0], Math.min(x, b[2] - w)); y = Math.max(b[1], Math.min(y, b[3] - h))
@@ -483,7 +657,7 @@ export class PdfDoc {
 
   // Ghi ra file. Dọn dẹp trên một bản sao để bản đang sửa vẫn hoàn tác được.
   save() {
-    const raw = this.doc.saveToBuffer('compress').asUint8Array().slice()
+    const raw = this.#bytes()
     const copy = mupdf.Document.openDocument(raw, 'application/pdf')
     if (this.touchedFonts) copy.subsetFonts()
     const out = Buffer.from(copy.saveToBuffer('garbage=3,compress').asUint8Array())
@@ -495,7 +669,7 @@ export class PdfDoc {
   // Mỗi trang PDF thành một trang HTML: nền là ảnh, chữ là chữ thật sửa được
   toHtml(title = 'Tài liệu') {
     const esc = s => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
-    const work = mupdf.Document.openDocument(this.doc.saveToBuffer('compress').asUint8Array().slice(), 'application/pdf')
+    const work = mupdf.Document.openDocument(this.#bytes(), 'application/pdf')
     const out = []
     for (let i = 0; i < work.countPages(); i++) {
       const p = work.loadPage(i), b = p.getBounds(), texts = this.items(i).texts

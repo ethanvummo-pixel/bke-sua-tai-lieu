@@ -23,6 +23,7 @@
   <div class="gap"></div>
   <button id="update" hidden></button>
   <div class="grp">
+    <button id="check" class="doc" title="Tìm lỗi font, chữ đè hình, chữ tràn khung" aria-expanded="false" disabled><svg viewBox="0 0 24 24"><path d="M3 12h4l3-7 4 14 3-7h4"/></svg><span>Khám lỗi</span><b id="checkCount" hidden></b></button>
     <button id="view" class="doc main" title="Xem tài liệu như người nhận sẽ thấy (F5)" disabled><svg viewBox="0 0 24 24"><path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>Xem</button>
     <div class="menu right"><button data-menu class="doc" id="export" disabled><svg viewBox="0 0 24 24"><path d="M12 15V3M8 7l4-4 4 4M5 12v8h14v-8"/></svg>Xuất ▾</button>
       <div class="list">
@@ -76,6 +77,7 @@
   </div>
 </nav>
 
+<div id="stage">
 <main>
   <section id="empty">
     <h1>Sửa file HTML và PDF dễ như Word</h1>
@@ -86,6 +88,13 @@
   <iframe id="frame" hidden></iframe>
   <div id="pdf" hidden></div>
 </main>
+<aside id="panel" aria-label="Khám lỗi" hidden>
+  <header><h2>Khám lỗi</h2><button id="panelClose" class="ico" title="Đóng" aria-label="Đóng">×</button></header>
+  <p id="panelSum" role="status"></p>
+  <div id="issues"></div>
+  <footer><button id="rescan">Khám lại</button></footer>
+</aside>
+</div>
 
 <div id="palette" role="dialog" tabindex="-1" aria-labelledby="palName" hidden>
   <strong id="palName">Màu nền</strong>

@@ -6,6 +6,7 @@ import { HtmlDoc } from './core/html-engine.mjs'
 import { PdfDoc } from './core/pdf-engine.mjs'
 import { vietFamilies } from './core/fonts.mjs'
 import { update, startUpdater, checkNow, installNow, takeReopen } from './core/updater.mjs'
+import { bundle } from './core/bundle.mjs'
 import { kindOf, decodeHtml, encodeHtml, safeWrite, keepOriginal, hasOriginal, originalPath, stamp } from './core/files.mjs'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
@@ -190,6 +191,18 @@ ipcMain.on('agent:event', (e, ev) => {
   st.win.webContents.send('agent:event', ev)
 })
 handle('html:op', (st, op) => { const r = st.html.run(op); if (op.op === 'inner') st.editing = false; refresh(st); return r })
+handle('html:facts', st => ({ charset: st.html.needsCharset, web: st.html.external().filter(x => x.kind !== 'hint').map(x => x.url || 'trong phần trang trí') }))
+handle('html:bundle', async st => {
+  await commit(st)
+  const before = st.html.s
+  const got = await bundle(st.html.external(), url => net.fetch(url, { credentials: 'omit', signal: AbortSignal.timeout(25000) }))
+  if (st.html.s !== before) throw new Error('Tài liệu vừa thay đổi, hãy thử lại')
+  if (!got.items.length) throw new Error('Chưa tải được gì. Hãy kiểm tra kết nối mạng.')
+  const r = st.html.run({ op: 'resources', items: got.items })
+  refresh(st)
+  await ask(st, { cmd: 'patch', patch: r.patch })
+  return { failed: got.failed, left: st.html.external().length }
+})
 handle('html:text', (st, id) => ({ text: st.html.textOf(id) }))
 
 // Từ giao diện
@@ -242,7 +255,8 @@ handle('pickImage', async st => {
 handle('fullscreen', (st, on) => { st.win.setFullScreen(on) })
 handle('typing', (st, on) => { if (st.editing !== on) { st.editing = on; refresh(st) } })
 handle('pdf:page', (st, i, scale) => ({ png: st.pdf.render(i, Math.min(4, scale)), ...st.pdf.view(i) }))
-const PDF_OPS = new Set(['editText', 'moveText', 'addText', 'removeImage', 'placeImage', 'replaceImage', 'addImage', 'undo', 'redo'])
+handle('pdf:check', (st, i) => (i < st.pdf.count ? { list: st.pdf.check(i) } : { done: true, fonts: st.pdf.looseFonts() }))
+const PDF_OPS = new Set(['fixIssue', 'editText', 'moveText', 'addText', 'removeImage', 'placeImage', 'replaceImage', 'addImage', 'undo', 'redo'])
 handle('pdf:op', (st, name, ...a) => {
   if (!PDF_OPS.has(name)) throw new Error('Lệnh không hỗ trợ')
   const r = st.pdf[name](...a)

@@ -8,6 +8,7 @@ if (process.isMainFrame) {
     pdfPage: call('pdf:page'), pdfOp: call('pdf:op'), typing: call('typing'),
     checkUpdate: call('update:check'), installUpdate: call('update:install'),
     onUpdate: fn => ipcRenderer.on('update', (_e, s) => fn(s)),
+    pdfCheck: call('pdf:check'), bundle: call('html:bundle'),
     pathOf: f => webUtils.getPathForFile(f),
     onState: fn => ipcRenderer.on('state', (_e, s) => fn(s)),
     onEvent: fn => ipcRenderer.on('agent:event', (_e, s) => fn(s)),
@@ -228,14 +229,17 @@ function startAgent() {
   }
 
   // ---- Chạy lệnh rồi cập nhật trang theo bản vá ----
+  function patchPage(p) {
+    if (p.type === 'many') return p.list.every(patchPage)
+    const el = p.type !== 'reload' && byId(p.id)
+    if (!el) return false
+    if (p.type === 'inner') el.innerHTML = p.html
+    else for (const [k, v] of Object.entries(p.set)) putBack(el, k, v)
+    return true
+  }
   async function op(o) {
     const r = await call('html:op', o), p = r.patch
-    if (p) {
-      const el = p.type !== 'reload' && byId(p.id)
-      if (!el) { location.reload(); return r }
-      if (p.type === 'inner') el.innerHTML = p.html
-      else for (const [k, v] of Object.entries(p.set)) putBack(el, k, v)
-    }
+    if (p && !patchPage(p)) { location.reload(); return r }
     if (r.select) {
       const el = byId(r.select), k = el && target(el)
       select(el, k?.el === el ? k.kind : 'box')
@@ -294,7 +298,217 @@ function startAgent() {
     return { html: '<!DOCTYPE html>' + de.outerHTML, width: innerWidth, pageRule: /@page[^{]*\{[^}]*size\s*:/.test(all) }
   }
 
+  // ---- Khám lỗi: đọc trang đang hiển thị, không thay đổi gì ----
+  const area = b => Math.max(0, b[2] - b[0]) * Math.max(0, b[3] - b[1])
+  const cross = (a, b) => [Math.max(a[0], b[0]), Math.max(a[1], b[1]), Math.min(a[2], b[2]), Math.min(a[3], b[3])]
+  const boxOf = r => [r.left + scrollX, r.top + scrollY, r.right + scrollX, r.bottom + scrollY]
+  const join = l => l.reduce((a, b) => [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[2], b[2]), Math.max(a[3], b[3])])
+  const VIET = /[ăâđêôơưĂÂĐÊÔƠƯ\u1ea0-\u1ef9]/
+  const brief = s => { s = s.replace(/\s+/g, ' ').trim(); return s.length > 60 ? s.slice(0, 57) + '...' : s }
+  let found = new Map()
+
+  // Mọi phần tử có chữ đang hiện, kèm khung của từng dòng
+  function texts() {
+    const map = new Map(), w = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT)
+    let n, count = 0
+    while ((n = w.nextNode()) && count < 6000) {
+      const el = n.parentElement
+      if (!n.data.trim() || !el || /^(script|style|noscript|template|option|select|textarea|title)$/i.test(el.nodeName) || el === host) continue
+      if (!el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })) continue
+      const range = document.createRange()
+      range.selectNodeContents(n)
+      const rects = [...range.getClientRects()].filter(r => r.width > 1 && r.height > 1).map(boxOf)
+      if (!rects.length) continue
+      count++
+      const x = map.get(el) || { el, rects: [], text: '' }
+      x.rects.push(...rects); x.text += n.data
+      map.set(el, x)
+    }
+    const out = []
+    for (const x of map.values()) {
+      const chain = []
+      for (let p = x.el; p && !isPage(p); p = p.parentElement) chain.push([p, getComputedStyle(p)])
+      x.cs = chain[0]?.[1] || getComputedStyle(x.el)
+      x.chain = chain
+      x.floating = chain.some(([, c]) => /fixed|sticky/.test(c.position))
+      // Trong vùng cuộn thì phần khuất là bình thường
+      x.scroll = chain.some(([, c]) => /auto|scroll/.test(c.overflowX + c.overflowY))
+      const clip = chain.filter(([, c]) => c.overflowX !== 'visible' || c.overflowY !== 'visible').map(([p]) => boxOf(p.getBoundingClientRect()))
+      // Khung bao quanh nét chữ, bớt khoảng trống trên dưới của dòng
+      x.lines = x.rects.map(r => { const h = r[3] - r[1]; return clip.reduce(cross, [r[0], r[1] + h * 0.2, r[2], r[3] - h * 0.2]) }).filter(r => r[2] - r[0] > 1 && r[3] - r[1] > 1)
+      out.push(x)
+    }
+    return out
+  }
+  const pictures = () => [...document.querySelectorAll('img,svg,canvas,video')].filter(e => !e.parentElement?.closest('svg') && e.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true }) && +getComputedStyle(e).opacity > 0.3)
+    .map(el => ({ el, box: boxOf(el.getBoundingClientRect()) })).filter(p => p.box[2] - p.box[0] >= 40 && p.box[3] - p.box[1] >= 40)
+  const related = (a, b) => a.contains(b) || b.contains(a)
+
+  function layoutIssues(T = texts()) {
+    const P = pictures(), out = [], pageW = document.documentElement.clientWidth
+    const push = (type, x, o) => { if (!out.some(i => i.type === type && i.el === x.el)) out.push({ type, el: x.el, text: brief(x.text), ...o }) }
+    const flow = T.filter(x => !x.floating && x.lines.length)
+    // Chữ với hình: nằm trọn trong hình thường là cố ý, nằm một nửa là lỗi
+    for (const x of flow) for (const p of P) {
+      if (related(x.el, p.el)) continue
+      for (const r of x.lines) { const part = area(cross(r, p.box)) / area(r); if (part > 0.08 && part < 0.92 && area(cross(r, p.box)) > 12) { push('hinh', x, { other: p.box }); break } }
+    }
+    // Chữ với chữ: quét từ trên xuống
+    const L = flow.flatMap(x => x.lines.map(r => ({ x, r }))).sort((a, b) => a.r[1] - b.r[1])
+    for (let i = 0; i < L.length; i++) for (let j = i + 1; j < L.length && L[j].r[1] < L[i].r[3]; j++) {
+      const a = L[i], b = L[j], c = cross(a.r, b.r), h = Math.min(a.r[3] - a.r[1], b.r[3] - b.r[1])
+      if (c[2] - c[0] < 4 || c[3] - c[1] < h * (a.x === b.x ? 0.12 : 0.3)) continue
+      if (a.x === b.x) push('dong', a.x, {})
+      else { const [m, k] = a.x.el.compareDocumentPosition(b.x.el) & 4 ? [b.x, a.x] : [a.x, b.x]; push('chu', m, { other: join(k.lines), over: brief(k.text) }) }
+    }
+    // Chữ ra khỏi khung có viền hoặc nền
+    for (const x of T) {
+      if (x.scroll || x.floating || /ellipsis/.test(x.cs.textOverflow) || x.chain.some(([, c]) => c.webkitLineClamp !== 'none')) continue
+      const u = join(x.rects), tall = x.rects[0][3] - x.rects[0][1]
+      let frame = null, cutter = null
+      for (const [p, c] of x.chain) {
+        if (c.display === 'inline' || c.display === 'contents') continue
+        const has = c.backgroundImage !== 'none' || !/, 0\)$|transparent/.test(c.backgroundColor) || ['Top', 'Right', 'Bottom', 'Left'].filter(s => parseFloat(c[`border${s}Width`]) > 0 && c[`border${s}Style`] !== 'none').length > 1
+        if (!cutter && (c.overflowX === 'hidden' || c.overflowX === 'clip' || c.overflowY === 'hidden' || c.overflowY === 'clip')) cutter = p
+        if (has || cutter) { frame = p; break }
+        if (/absolute/.test(c.position) || c.transform !== 'none') break
+      }
+      if (frame) {
+        const f = boxOf(frame.getBoundingClientRect())
+        if (f[2] - f[0] > 8 && f[3] - f[1] > 8 && (u[2] > f[2] + 3 || u[0] < f[0] - 3 || u[3] > f[3] + tall * 0.3 || u[1] < f[1] - tall * 0.3)) { push(cutter ? 'cat' : 'khung', x, { frame }); continue }
+      }
+      if (!cutter && u[2] > pageW + 4 && u[0] < pageW) push('trang', x, {})
+    }
+    return out
+  }
+
+  // ---- Font ----
+  const GENERIC = /^(serif|sans-serif|monospace|cursive|fantasy|system-ui|ui-.*|math|emoji|-apple-system|blinkmacsystemfont|inherit|initial)$/i
+  const pen = document.createElement('canvas').getContext('2d')
+  const widths = (f, s) => ['monospace', 'serif'].map(g => { pen.font = `72px "${f}",${g}`; return pen.measureText(s).width })
+  const plain = s => ['monospace', 'serif'].map(g => { pen.font = `72px ${g}`; return pen.measureText(s).width })
+  const hasFont = f => { const s = 'mmmwwliiQ@', a = widths(f, s), b = plain(s); return a[0] !== b[0] || a[1] !== b[1] }
+  const lacks = (f, chars) => [...chars].some(c => { const [a, b] = widths(f, c), [x, y] = plain(c); return x !== y && a === x && b === y })
+  const families = c => c.fontFamily.split(',').map(s => s.trim().replace(/^["']|["']$/g, ''))
+
+  // ---- Màu ----
+  const rgba = c => { const m = c.match(/[\d.]+/g); return m && /^rgb/.test(c) ? [+m[0], +m[1], +m[2], m[3] === undefined ? 1 : +m[3]] : null }
+  const light = c => { const f = c.slice(0, 3).map(v => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4 }); return 0.2126 * f[0] + 0.7152 * f[1] + 0.0722 * f[2] }
+  const ratio = (a, b) => { const [x, y] = [light(a), light(b)].sort((m, n) => n - m); return (x + 0.05) / (y + 0.05) }
+  function backOf(x, P) {
+    if (P.some(p => !related(x.el, p.el) && x.lines.some(r => area(cross(r, p.box)) > 0))) return null
+    for (const [, c] of x.chain) {
+      if (c.backgroundImage !== 'none' || /absolute|fixed/.test(c.position) && rgba(c.backgroundColor)?.[3] !== 1 || +c.opacity < 1) return null
+      const b = rgba(c.backgroundColor)
+      if (!b) return null
+      if (b[3] === 1) return b
+      if (b[3] > 0) return null
+    }
+    for (const el of [document.body, document.documentElement]) { const c = getComputedStyle(el), b = rgba(c.backgroundColor); if (c.backgroundImage !== 'none' || !b) return null; if (b[3] === 1) return b; if (b[3] > 0) return null }
+    return [255, 255, 255, 1]
+  }
+
+  const badUtf8 = /Ã[\u0080-\u00bf]|á[º»][\u0080-\u00bf\u0152-\u2122]|Ä[\u0080-\u0091‘]|Æ[°¡]|â€/
+  const oldFont = f => (/^vni/i.test(f) ? 'vni' : /^\.?vn[a-z]/i.test(f) ? 'tcvn3' : null)
+
+  async function scan() {
+    endTrial()
+    await Promise.race([document.fonts.ready, new Promise(r => setTimeout(r, 3000))])
+    const T = texts(), P = pictures(), list = []
+    const add = (type, el, o) => { const id = el && idOf(el); list.push({ key: type + ':' + (o.name || id || list.length), type, el, id, ...o }) }
+    const fixable = x => idOf(x.el) && x.el.nodeName !== 'TEXT' && !x.el.closest('svg')
+
+    for (const i of layoutIssues(T)) add(i.type, i.el, { text: i.text, over: i.over, frame: i.frame && idOf(i.frame), fix: !!idOf(i.el) && !i.el.closest('svg') && 'bo-cuc' })
+    for (const im of document.images) if (im.getAttribute('src') !== null && im.complete && !im.naturalWidth && im.checkVisibility()) add('hinhmat', im, { text: im.alt ? brief(im.alt) : '', fix: false })
+
+    const bad = T.filter(x => badUtf8.test(x.text) && fixable(x))
+    if (bad.length) add('mahoa', bad[0].el, { name: 'utf8', count: bad.length, text: brief(bad[0].text), fix: 'chu', items: bad.map(x => ({ id: idOf(x.el), how: 'utf8' })) })
+    const lost = T.filter(x => /\ufffd/.test(x.text))
+    if (lost.length) add('mat', lost[0].el, { text: brief(lost[0].text), count: lost.length, fix: false })
+
+    const groups = new Map()
+    for (const x of T) {
+      const f = families(x.cs)[0]
+      if (!f || GENERIC.test(f)) continue
+      const g = groups.get(f) || { list: [], chars: new Set(), css: x.cs.fontFamily }
+      g.list.push(x); for (const c of x.text) if (VIET.test(c)) g.chars.add(c)
+      groups.set(f, g)
+    }
+    for (const [f, g] of groups) {
+      const old = oldFont(f), ok = g.list.filter(fixable), to = /serif/i.test(g.css) && !/sans-serif/i.test(g.css) || /time|book/i.test(f) ? "'Times New Roman',serif" : "'Segoe UI',Arial,sans-serif"
+      if (old && g.list.some(x => /[\u0080-\u00ff]/.test(x.text))) { add('cu', g.list[0].el, { name: f, count: g.list.length, text: brief(g.list[0].text), fix: ok.length > 0 && 'chu', items: ok.map(x => ({ id: idOf(x.el), how: old, font: f, style: { 'font-family': to } })) }); continue }
+      const has = hasFont(f), miss = has && g.chars.size && lacks(f, g.chars)
+      if (has && !miss) continue
+      // Chỉ đặt font ở phần tử ngoài cùng dùng font này, phần trong tự theo
+      const tops = new Set()
+      for (const x of ok) { let t = x.el; for (let p = t.parentElement; p && p !== document.documentElement && families(getComputedStyle(p))[0] === f; p = p.parentElement) if (idOf(p)) t = p; tops.add(idOf(t)) }
+      add(miss ? 'thieudau' : 'khongfont', g.list[0].el, { name: f, count: g.list.length, text: brief(g.list[0].text), fix: tops.size > 0 && 'kieu', items: [...tops].map(id => ({ id, style: { 'font-family': to } })) })
+    }
+
+    for (const x of T) {
+      const c = rgba(x.cs.color), b = c && c[3] === 1 && x.lines.length && !x.el.closest('svg') && x.text.replace(/[\p{Extended_Pictographic}\ufe0f\s]/gu, '') && backOf(x, P)
+      if (b && ratio(c, b) < 2) add('mo', x.el, { text: brief(x.text), fix: !!idOf(x.el) && 'kieu', items: [{ id: idOf(x.el), style: { color: ratio([32, 48, 46], b) >= ratio([255, 255, 255], b) ? '#20302e' : '#ffffff' } }] })
+    }
+    found = new Map(list.map(i => [i.key, i]))
+    const hidden = [...document.querySelectorAll('[role=tabpanel],[class*=tab-],[id*=tab-],section,details:not([open])')].some(e => (e.nodeName === 'DETAILS' || !e.checkVisibility()) && e.textContent.trim().length > 40)
+    return { list: list.map(({ el, items, ...i }) => ({ ...i, fix: !!i.fix })), hidden }
+  }
+
+  function goTo(key) {
+    const i = found.get(key), el = i && (i.el?.isConnected ? i.el : i.id && byId(i.id))
+    if (!el) return false
+    el.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' })
+    const t = target(el)
+    select(el, t.el === el ? t.kind : 'box')
+    return true
+  }
+
+  // Thử lần lượt vài cách, chỉ nhận cách làm hết lỗi này mà không sinh lỗi khác
+  async function fixIssue(key) {
+    const i = found.get(key)
+    if (!i?.fix) return { ok: false }
+    await commit()
+    if (i.fix === 'kieu') { await op({ op: 'multi', items: i.items }); return { ok: true } }
+    if (i.fix === 'chu') { await op({ op: 'retext', items: i.items }); return { ok: true } }
+    const el = byId(i.id), frame = i.frame && byId(i.frame), before = layoutIssues(), me = before.find(x => x.type === i.type && idOf(x.el) === i.id)
+    if (!el || !me) return { ok: false, gone: !!el }
+    const c = getComputedStyle(el), size = parseFloat(c.fontSize), tries = [], px = v => Math.round(v * 10) / 10 + 'px'
+    const block = /^inline$/.test(c.display) ? null : el
+    const shift = (dx, dy) => { const v = s => parseFloat(s) || 0, o = { left: Math.round(v(c.left) + dx) + 'px', top: Math.round(v(c.top) + dy) + 'px' }; if (/absolute|fixed/.test(c.position)) Object.assign(o, { right: 'auto', bottom: 'auto' }); else if (c.position === 'static') o.position = 'relative'; return o }
+    if (i.type === 'dong') tries.push([el, { 'line-height': '1.35' }], [el, { 'line-height': '1.5' }])
+    if (/khung|cat|trang/.test(i.type)) {
+      const wrap = { 'white-space': 'normal', 'overflow-wrap': 'anywhere' }
+      tries.push([el, wrap])
+      // Nới chiều cao trước, đổi bề rộng là cách sau cùng
+      if (frame) { const tall = { height: 'auto', 'max-height': 'none', 'min-height': px(parseFloat(getComputedStyle(frame).height) || 0) }; tries.push([frame, tall], [frame, { ...tall, ...wrap }]) }
+      if (block) tries.push([el, { 'max-width': '100%', ...wrap }], [el, { width: 'auto', 'max-width': '100%', ...wrap }])
+      for (const k of [0.92, 0.85, 0.78, 0.7]) tries.push([el, { 'font-size': px(size * k) }])
+    }
+    if (/hinh|chu/.test(i.type)) {
+      // Lề âm là thủ phạm hay gặp
+      for (const [p, s] of [[el, c], ...(el.parentElement && idOf(el.parentElement) ? [[el.parentElement, getComputedStyle(el.parentElement)]] : [])]) for (const m of ['margin-top', 'margin-left', 'margin-right', 'margin-bottom']) if (parseFloat(s.getPropertyValue(m)) < 0) tries.push([p, { [m]: '0' }])
+      const own = join(texts().find(x => x.el === el).lines), o = me.other, g = size * 0.35
+      const moves = [[0, o[3] - own[1] + g], [0, o[1] - own[3] - g], [o[2] - own[0] + g, 0], [o[0] - own[2] - g, 0]].sort((a, b) => Math.hypot(...a) - Math.hypot(...b))
+      for (const [dx, dy] of moves) if (Math.hypot(dx, dy) < 420 && own[0] + dx >= 0 && own[1] + dy >= 0 && own[2] + dx <= document.documentElement.clientWidth) tries.push([el, shift(dx, dy)])
+    }
+    const sig = x => x.type + ':' + (idOf(x.el) || x.text), known = new Set(before.map(sig))
+    for (const [node, s] of tries) {
+      const id = idOf(node), old = node.getAttribute('style')
+      if (!id) continue
+      for (const k in s) node.style.setProperty(k, s[k])
+      const now = layoutIssues(), good = !now.some(x => x.type === i.type && idOf(x.el) === i.id) && now.every(x => known.has(sig(x)))
+      putBack(node, 'style', old)
+      if (good) { await op({ op: 'style', id, style: s }); return { ok: true } }
+    }
+    return { ok: false }
+  }
+
   const cmds = {
+    scan: async () => { await commit(); return { ...await scan(), facts: await call('html:facts') } },
+    goto: async m => { await commit(); return { ok: goTo(m.key) } },
+    fix: m => fixIssue(m.key),
+    charset: async () => { await commit(); await op({ op: 'charset' }) },
+    patch: m => { if (m.patch && !patchPage(m.patch)) setTimeout(() => location.reload(), 0) },
     commit,
     mode: async m => { await commit(); mode = m.mode; sel = hover = null; report() },
     style: m => style(m.style),
@@ -342,7 +556,7 @@ function startAgent() {
   }
   ipcRenderer.on('agent', (_e, { n, msg }) => {
     const reply = res => ipcRenderer.send('agent:reply', { n, res })
-    queue = queue.then(() => cmds[msg.cmd](msg)).then(r => reply(['snapshot', 'colors'].includes(msg.cmd) ? r : { ok: true }), e => reply({ error: e.message }))
+    queue = queue.then(() => cmds[msg.cmd](msg)).then(r => reply(['snapshot', 'colors', 'scan', 'goto', 'fix'].includes(msg.cmd) ? r : { ok: true }), e => reply({ error: e.message }))
   })
 
   // ---- Chuột ----
@@ -350,7 +564,11 @@ function startAgent() {
   const elOf = e => (e.target.nodeType === 1 ? e.target : e.target.parentElement)
   for (const t of ['pointerdown', 'pointerup', 'mousedown', 'mouseup', 'click', 'dblclick', 'auxclick', 'touchstart', 'touchend', 'submit', 'contextmenu']) {
     window.addEventListener(t, e => {
-      if (!e.isTrusted || mine(e)) return
+      if (!e.isTrusted) return
+      if (t === 'pointerdown') dropped = false
+      if (mine(e) || drag || move) return
+      // Cú bấm do thả chuột sau khi kéo thì không tính là chọn chỗ khác
+      if (t === 'click' && dropped) { dropped = false; e.preventDefault(); e.stopImmediatePropagation(); return }
       const n = elOf(e)
       if (mode === 'preview' || e.altKey) { // giữ Alt để bấm thật trong lúc sửa
         const a = t === 'click' && n?.closest('a[href]')
@@ -379,19 +597,34 @@ function startAgent() {
   }, true)
   document.addEventListener('pointerleave', () => { hover = null })
 
-  grip.addEventListener('pointerdown', e => {
-    e.preventDefault()
+  // Theo dõi chuột trên cả trang: dù bị ngắt giữa chừng thì lần kéo vẫn kết thúc trọn vẹn
+  let dropped = false // vừa thả chuột sau khi kéo, chưa có lần nhấn mới
+  function draggable(handle, start, go, end) {
+    handle.addEventListener('mousedown', e => e.preventDefault())
+    handle.addEventListener('pointerdown', e => {
+      e.preventDefault()
+      if (e.button || drag || move || !sel?.id) return
+      start(e); hover = null
+      try { handle.setPointerCapture(e.pointerId) } catch { /* vẫn còn theo dõi trên cả trang */ }
+      const on = m => go(m), stop = () => {
+        window.removeEventListener('pointermove', on, true)
+        for (const t of ['pointerup', 'pointercancel', 'blur']) window.removeEventListener(t, stop, true)
+        dropped = true; end()
+      }
+      window.addEventListener('pointermove', on, true)
+      for (const t of ['pointerup', 'pointercancel', 'blur']) window.addEventListener(t, stop, true)
+    })
+  }
+
+  draggable(grip, e => {
     const r = sel.el.getBoundingClientRect()
     drag = { x: e.clientX, y: e.clientY, w: r.width, h: r.height, style: sel.el.getAttribute('style'), el: sel.el, id: sel.id, img: sel.kind === 'image' }
-    grip.setPointerCapture(e.pointerId)
-  })
-  grip.addEventListener('pointermove', e => {
+  }, e => {
     if (!drag) return
     const w = Math.max(16, drag.w + e.clientX - drag.x), h = drag.img ? (w * drag.h) / drag.w : Math.max(16, drag.h + e.clientY - drag.y)
     drag.size = { width: Math.round(w) + 'px', height: Math.round(h) + 'px', 'max-width': 'none' }
     for (const k in drag.size) drag.el.style.setProperty(k, drag.size[k])
-  })
-  grip.addEventListener('pointerup', () => {
+  }, () => {
     const d = drag
     drag = null
     if (!d?.size) return
@@ -410,22 +643,17 @@ function startAgent() {
   }))
 
   // Dời khung: phần tử giữ chỗ cũ trong dòng chảy nên phần khác không bị xô lệch
-  mover.addEventListener('pointerdown', e => {
-    e.preventDefault()
+  draggable(mover, e => {
     const c = getComputedStyle(sel.el), abs = /absolute|fixed/.test(c.position), v = s => parseFloat(s) || 0
     move = { x: e.clientX, y: e.clientY, el: sel.el, id: sel.id, style: sel.el.getAttribute('style'), left: v(c.left), top: v(c.top), abs, pos: c.position }
-    mover.setPointerCapture(e.pointerId)
-    hover = null
-  })
-  mover.addEventListener('pointermove', e => {
+  }, e => {
     if (!move) return
     const dx = e.clientX - move.x, dy = e.clientY - move.y
     if (!move.to && Math.hypot(dx, dy) < 3) return
     move.to = { left: Math.round(move.left + dx) + 'px', top: Math.round(move.top + dy) + 'px' }
     if (move.abs) Object.assign(move.to, { right: 'auto', bottom: 'auto' }); else if (move.pos === 'static') move.to.position = 'relative'
     for (const k in move.to) move.el.style.setProperty(k, move.to[k])
-  })
-  mover.addEventListener('pointerup', () => {
+  }, () => {
     const m = move
     move = null
     if (!m?.to) return

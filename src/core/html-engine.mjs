@@ -1,6 +1,7 @@
 // Bộ sửa HTML. Bản đang làm việc là mã nguồn gốc có chèn thêm mã số cho từng phần tử.
 // Mọi lệnh chỉ thay đúng đoạn mã liên quan; khi lưu thì bỏ mã số, phần còn lại y nguyên.
 import { parse } from 'parse5'
+import { recode } from './vietnamese.mjs'
 
 export const ATTR = 'data-bke-id'
 const STRIP = new RegExp(` ${ATTR}="\\d+"`, 'g')
@@ -142,6 +143,12 @@ export class HtmlDoc {
     return tag
   }
 
+  #cuts(list) {
+    let s = this.s
+    for (const [a, b, t] of list.sort((x, y) => y[0] - x[0])) s = s.slice(0, a) + t + s.slice(b)
+    return s
+  }
+
   #attr(e, name) { return e.node.attrs.find(a => a.name === name)?.value }
 
   // Dựng lại mã từ cây chữ đang sửa, tận dụng mã gốc của mọi phần tử cũ
@@ -250,6 +257,43 @@ export class HtmlDoc {
         next = splice(pos, pos, op.html)
         break
       }
+      // Đổi kiểu nhiều phần tử trong một lần hoàn tác
+      case 'multi': {
+        next = this.#cuts(op.items.map(x => { const e = this.#get(x.id); return [e.start.startOffset, e.start.endOffset, this.#startTag(e, { style: mergeStyle(this.#attr(e, 'style'), x.style) || null })] }))
+        break
+      }
+      case 'retext': {
+        const cuts = []
+        for (const x of op.items) {
+          const e = this.#get(x.id)
+          for (const n of e.node.childNodes) if (n.nodeName === '#text' && n.sourceCodeLocation) {
+            const t = recode(n.value, x.how, x.font)
+            if (t !== n.value) cuts.push([n.sourceCodeLocation.startOffset, n.sourceCodeLocation.endOffset, escText(t)])
+          }
+          if (x.style) cuts.push([e.start.startOffset, e.start.endOffset, this.#startTag(e, { style: mergeStyle(this.#attr(e, 'style'), x.style) || null })])
+        }
+        next = this.#cuts(cuts)
+        break
+      }
+      case 'resources': {
+        const cuts = [], byId = new Map()
+        for (const x of op.items) byId.set(x.id, { ...byId.get(x.id), ...x })
+        for (const x of byId.values()) {
+          const e = this.#get(x.id)
+          if (x.html !== undefined) cuts.push([e.from, e.to, x.html])
+          else {
+            if (x.attrs) cuts.push([e.start.startOffset, e.start.endOffset, this.#startTag(e, x.attrs)])
+            if (x.inner !== undefined) cuts.push([e.innerFrom, e.innerTo, x.inner])
+          }
+        }
+        next = this.#cuts(cuts)
+        break
+      }
+      case 'charset': {
+        const head = [...this.#index().values()].find(e => e.tag === 'head'), at = head ? head.innerFrom : /^\s*(<!doctype[^>]*>)?/i.exec(before)[0].length
+        next = splice(at, at, '<meta charset="utf-8">')
+        break
+      }
       case 'undo': case 'redo': {
         const [from, to] = op.op === 'undo' ? [this.undoStack, this.redoStack] : [this.redoStack, this.undoStack]
         if (!from.length) return { patch: null, select: null, empty: true }
@@ -270,7 +314,50 @@ export class HtmlDoc {
     return { patch: this.#patch(before, next), select }
   }
 
+  // Những gì trang phải lấy từ Internet
+  external() {
+    const web = u => (/^(https?:)?\/\//i.test(u || '') ? u.replace(/^\/\//, 'https://') : null), out = []
+    for (const e of this.#index().values()) {
+      const a = Object.fromEntries(e.node.attrs.map(x => [x.name, x.value])), text = () => e.node.childNodes.map(n => n.value || '').join('')
+      if (e.tag === 'script' && web(a.src)) out.push({ id: e.id, kind: 'script', url: web(a.src), later: 'defer' in a || 'async' in a || a.type === 'module' })
+      else if (e.tag === 'link' && web(a.href)) {
+        const rel = (a.rel || '').toLowerCase()
+        if (/\bstylesheet\b/.test(rel)) out.push({ id: e.id, kind: 'css', url: web(a.href), media: a.media })
+        else if (/preconnect|dns-prefetch|preload|prefetch/.test(rel)) out.push({ id: e.id, kind: 'hint', url: web(a.href) })
+      } else if (e.tag === 'img' && web(a.src)) out.push({ id: e.id, kind: 'image', url: web(a.src) })
+      else if (e.tag === 'style' && /(url\(\s*["']?|@import\s+["'])https?:/i.test(text())) out.push({ id: e.id, kind: 'style', text: text() })
+      if (a.style && /url\(\s*["']?https?:/i.test(a.style)) out.push({ id: e.id, kind: 'attr', text: a.style })
+    }
+    return out
+  }
+
+  // Có chữ ngoài tiếng Anh mà không khai báo bảng mã thì Chrome dễ hiện sai dấu
+  get needsCharset() {
+    if (this.bom || !/[^\x00-\x7f]/.test(this.s)) return false
+    for (const e of this.#index().values()) if (e.tag === 'meta' && (this.#attr(e, 'charset') || /charset=/i.test(this.#attr(e, 'content') || ''))) return false
+    return true
+  }
+
   #attrOf(node) { return node.attrs.find(a => a.name === ATTR)?.value }
+
+  #fine(A, B, b) {
+    if (A.size !== B.size || [...A.keys()].join() !== [...B.keys()].join()) return null
+    const list = [], words = e => e.node.childNodes.filter(n => n.nodeName === '#text').map(n => n.value).join('\0')
+    let skip = -1
+    for (const [id, x] of A) {
+      const y = B.get(id)
+      if (y.from < skip) continue
+      const set = {}, old = Object.fromEntries(x.node.attrs.map(t => [t.name, t.value])), now = Object.fromEntries(y.node.attrs.map(t => [t.name, t.value]))
+      for (const k of Object.keys(now)) if (now[k] !== old[k]) set[k] = now[k]
+      for (const k of Object.keys(old)) if (!(k in now)) set[k] = null
+      if (Object.keys(set).length) list.push({ type: 'attrs', id, set })
+      if (words(x) !== words(y)) {
+        if (RAW_TEXT.has(x.tag)) return null
+        list.push({ type: 'inner', id, html: b.slice(y.innerFrom, y.innerTo) }); skip = y.innerTo
+      }
+    }
+    return list
+  }
 
   // Tìm phần tử nhỏ nhất bao trọn chỗ khác nhau giữa hai bản
   #patch(a, b) {
@@ -296,6 +383,8 @@ export class HtmlDoc {
         return { type: 'attrs', id, set }
       }
     }
+    // Nhiều chỗ sửa rải rác: vá từng chỗ để không làm mất trạng thái của trang
+    if (best && best.size > 1500 || best && A.get(best.id).tag === 'html') { const list = this.#fine(A, B, b); if (list) return { type: 'many', list } }
     if (!best || ['html', 'head'].includes(A.get(best.id).tag)) return { type: 'reload' }
     return { type: 'inner', id: best.id, html: best.html }
   }
