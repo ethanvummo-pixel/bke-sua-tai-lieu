@@ -870,10 +870,11 @@ function drawAi() {
   $('aiRecheck').hidden = !ai.lack
   for (const b of document.querySelectorAll('[data-noi]')) { const k = b.dataset.noi, has = !ai.found || ai.found[k]; b.disabled = !ai.found; b.hidden = !!ai.lack; b.classList.toggle('main', !!has); b.textContent = has ? 'Dùng ' + AI_NAME[k] : `Cài và dùng ${AI_NAME[k]}` }
   $('aiWider').hidden = isPdf()
-  $('aiStepNote').textContent = isPdf() ? 'Chỉ có với file HTML, vì trang PDF không tự đẩy phần dưới xuống' : 'Bổ sung vào cả danh sách chứa chỗ đang chọn'
+  $('aiStepNote').hidden = !isPdf()
   const s = ai.scope
   $('aiTarget').replaceChildren(s ? 'Đang sửa: ' : 'Hãy bấm vào đoạn chữ muốn sửa trên trang.', ...(s ? [el('b', { textContent: `"${s.label}"` })] : []))
-  for (const b of document.querySelectorAll('#aiTasks button, #aiWider, #aiSend')) b.disabled = !s || (isPdf() && b.dataset.ai === 'buoc')
+  $('aiWider').disabled = $('aiSend').disabled = !s
+  for (const b of document.querySelectorAll('[data-ai]')) b.disabled = isPdf() && b.dataset.ai === 'buoc'
 }
 async function aiScope() {
   if (!ai.open) return
@@ -897,7 +898,7 @@ async function toggleAi(on) {
   ai.found = null; drawAi() // khóa nút tới khi tìm xong AI trên máy
   await aiLook(); aiScope()
 }
-function resetAi() { ai.result = null; ai.scope = null; toggleAi(false) }
+function resetAi() { ai.result = null; ai.scope = null; $('aiNote').value = ''; drawHints(); toggleAi(false) }
 $('ai').onclick = () => { cancelColor(); toggleAi(!ai.open) }
 $('aiClose').onclick = () => toggleAi(false)
 async function aiLook() {
@@ -966,11 +967,22 @@ async function aiAsk(o) {
   await finishTyping()
   return pdf.sel?.kind === 'text' && aiWrite({ at: { page: pdf.sel.i, n: pdf.sel.o.n }, ...o })
 }
-for (const b of document.querySelectorAll('[data-ai]')) b.onclick = () => aiAsk({ task: b.dataset.ai })
+// Gợi ý chỉ điền sẵn câu vào khung; người dùng viết thêm rồi mới gửi
+const HINTS = { ky: 'Viết kỹ hơn, giải thích rõ và thêm ví dụ.', buoc: 'Thêm những bước còn thiếu để người mới làm theo được.', gon: 'Viết gọn lại, giữ đủ ý chính.', de: 'Viết dễ hiểu hơn, bỏ từ chuyên môn.' }
+const hintIn = () => Object.keys(HINTS).find(k => $('aiNote').value.startsWith(HINTS[k]))
+function drawHints() { const on = hintIn(); for (const b of document.querySelectorAll('[data-ai]')) { b.classList.toggle('on', b.dataset.ai === on); b.setAttribute('aria-pressed', b.dataset.ai === on) } }
+for (const b of document.querySelectorAll('[data-ai]')) b.onclick = () => {
+  // Đổi gợi ý hay bỏ gợi ý đều giữ lại phần người dùng tự viết
+  const k = b.dataset.ai, old = hintIn(), box = $('aiNote'), own = (old ? box.value.slice(HINTS[old].length) : box.value).trim()
+  box.value = old === k ? own : HINTS[k] + ' ' + own
+  drawHints(); box.focus(); box.setSelectionRange(box.value.length, box.value.length)
+}
+$('aiNote').oninput = drawHints
 $('aiSend').onclick = async () => {
   const want = $('aiNote').value.trim()
   if (!want) return $('aiNote').focus()
-  if (await aiAsk({ task: 'khac', want })) $('aiNote').value = ''
+  const k = hintIn()
+  if (await aiAsk(k ? { task: k, more: want.slice(HINTS[k].length).trim() } : { task: 'khac', want })) { $('aiNote').value = ''; drawHints() }
 }
 // Enter là gửi luôn, Shift + Enter để xuống dòng
 for (const [box, button] of [['aiNote', 'aiSend'], ['aiMore', 'aiAgain']]) $(box).onkeydown = e => {

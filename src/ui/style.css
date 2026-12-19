@@ -152,10 +152,13 @@ body.phone #pdf::-webkit-scrollbar-thumb{background:#8a9a97;border-radius:3px}
 #aiStart>.main{height:46px;font-size:16px}
 #aiStartNote:empty{display:none}
 #aiTarget{padding:10px 12px;border:1px solid var(--line);border-radius:8px;background:#f7faf9;overflow-wrap:anywhere}
-#aiTasks{display:grid;gap:8px;margin:4px 0}
-#aiTasks button{height:auto;min-height:56px;padding:8px 14px;display:grid;justify-content:start;justify-items:start;gap:0;white-space:normal;text-align:left}
-#aiTasks b{font-size:16px;color:var(--teal)}
-#aiTasks span{color:var(--soft);font-size:14px}
+#aiChat{display:grid;gap:8px;padding:12px;border:2px solid var(--teal);border-radius:10px;background:#f3f9f8}
+#aiChat label{margin:0!important;font-size:16px;color:var(--teal)}
+#aiChat textarea{font-size:16px;min-height:104px;background:#fff}
+#aiChat button{height:42px;font-size:16px}
+#aiTasks{display:flex;flex-wrap:wrap;gap:8px}
+#aiTasks button{height:36px;padding:0 14px;border-radius:18px;border-color:#9cc5c0;color:var(--teal-d)}
+#aiTasks button.on{background:#d9ebe8;border-color:var(--teal);font-weight:600}
 #aiBody label{margin-top:6px;font-weight:600}
 #aiBody textarea{width:100%;padding:8px 10px;border:1px solid var(--line);border-radius:6px;font:inherit;color:inherit;resize:vertical;user-select:text}
 #aiBusy{justify-items:center;text-align:center;padding-top:40px}

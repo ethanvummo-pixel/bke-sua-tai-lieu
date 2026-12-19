@@ -29,10 +29,13 @@ export const TASKS = {
   de: 'Viết dễ hiểu hơn cho người mới, tránh từ chuyên môn.',
 }
 
+// more: điều người dùng viết thêm sau câu gợi ý, được ưu tiên vì đó là ý riêng của họ
+const goalOf = ({ task, want, more }) => (task === 'khac' ? (want || '').trim() : TASKS[task] && TASKS[task] + (more?.trim() ? `\nNgười dùng viết thêm (làm theo ý này nếu khác với câu trên): ${more.trim()}` : ''))
+
 // task: một trong các việc trên, hoặc "khac" kèm lời yêu cầu ở want
 // before, note: bản đã viết mà người dùng chưa ưng, và lời nhắn thêm
-export async function write(src, pick, { task, want, before, note, send, signal }) {
-  const goal = task === 'khac' ? (want || '').trim() : TASKS[task]
+export async function write(src, pick, { task, want, more, before, note, send, signal }) {
+  const goal = goalOf({ task, want, more })
   if (!goal) throw new Error('Hãy ghi điều bạn muốn AI làm.')
   const map = outline(src), d = describe(map, pick)
   let text = `YÊU CẦU: ${goal}\n\nTÀI LIỆU${d.cut ? ' (chỉ phần quanh chỗ đang chọn)' : ''}:\n${d.text}`
@@ -78,7 +81,7 @@ export async function assistPdf(o, { ai, signal, pdf: current, edit, back }) {
   const p = current(), { page, n } = o.at || {}, t = p.items(page).texts[n]
   if (!t?.text.trim()) throw new Error('Hãy bấm vào một đoạn chữ trước.')
   if (t.old) throw new Error('Đoạn này dùng font tiếng Việt kiểu cũ nên AI dễ đọc sai. Hãy dùng Khám lỗi để chuyển font trước.')
-  const goal = o.task === 'khac' ? (o.want || '').trim() : TASKS[o.task]
+  const goal = goalOf(o)
   if (!goal || o.task === 'buoc') throw new Error(goal ? 'Thêm bước chỉ làm được với file HTML.' : 'Hãy ghi điều bạn muốn AI làm.')
   // Gửi trang này và hai trang kề bên để AI nắm mạch
   const map = new Map(), lines = []
