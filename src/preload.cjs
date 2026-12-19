@@ -9,6 +9,7 @@ if (process.isMainFrame) {
     checkUpdate: call('update:check'), installUpdate: call('update:install'),
     onUpdate: fn => ipcRenderer.on('update', (_e, s) => fn(s)),
     pdfCheck: call('pdf:check'), bundle: call('html:bundle'),
+    aiState: call('ai:state'), aiConnect: call('ai:connect'), aiForget: call('ai:forget'), aiStop: call('ai:stop'), aiScope: call('ai:scope'), aiWrite: call('ai:write'), aiBack: call('ai:back'), openClaudePage: call('openClaudePage'),
     pathOf: f => webUtils.getPathForFile(f),
     onState: fn => ipcRenderer.on('state', (_e, s) => fn(s)),
     onEvent: fn => ipcRenderer.on('agent:event', (_e, s) => fn(s)),
@@ -90,16 +91,18 @@ function startAgent() {
   let painted = 0
   function paintMarks() {
     let n = 0
-    if (mode === 'edit') for (const m of marks) {
+    if (mode === 'edit') for (const m of [...marks, ...news]) {
       if (n >= 400) break
       const el = m.el.isConnected ? m.el : m.id && byId(m.id)
       if (!el) continue
       // Ôm sát chữ thay vì phủ cả bề ngang của khối
-      span.selectNodeContents(el)
-      const t = span.getBoundingClientRect(), r = t.width && t.height ? t : el.getBoundingClientRect()
+      if (m.range?.collapsed) continue
+      if (!m.range) span.selectNodeContents(el)
+      const t = (m.range || span).getBoundingClientRect(), r = t.width && t.height ? t : el.getBoundingClientRect()
       if (r.bottom < 0 || r.top > innerHeight || r.right < 0 || r.left > innerWidth || !r.width || !r.height) continue
       const box = pool[n] || (pool[n] = mk({ background: 'rgba(255,212,0,.42)', outline: '2px solid #e0a800' }))
       n++
+      css(box, m.fresh ? { background: 'rgba(64,180,90,.2)', outline: '2px solid #4a9e42' } : { background: 'rgba(255,212,0,.42)', outline: '2px solid #e0a800' })
       put(box, { isConnected: true, getBoundingClientRect: () => r }, 2)
     }
     for (let k = n; k < painted; k++) css(pool[k], { display: 'none' })
@@ -107,7 +110,7 @@ function startAgent() {
   }
   let drawn = false
   const draw = () => {
-    if (marks.length || painted) { if (!host.isConnected) document.documentElement?.append(host); paintMarks() }
+    if (marks.length || news.length || painted) { if (!host.isConnected) document.documentElement?.append(host); paintMarks() }
     if (mode === 'edit' && (sel || hover || drawn)) {
       if (!host.isConnected) document.documentElement?.append(host)
       put(hoverBox, hover !== sel?.el ? hover : null, 1)
@@ -331,6 +334,7 @@ function startAgent() {
     const el = p.type !== 'reload' && byId(p.id)
     if (!el) return false
     if (p.type === 'inner') el.innerHTML = p.html
+    else if (p.type === 'after') el.insertAdjacentHTML('afterend', p.html)
     else for (const [k, v] of Object.entries(p.set)) putBack(el, k, v)
     return true
   }
@@ -402,7 +406,20 @@ function startAgent() {
   const join = l => l.reduce((a, b) => [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[2], b[2]), Math.max(a[3], b[3])])
   const VIET = /[ăâđêôơưĂÂĐÊÔƠƯ\u1ea0-\u1ef9]/
   const brief = s => { s = s.replace(/\s+/g, ' ').trim(); return s.length > 60 ? s.slice(0, 57) + '...' : s }
-  let found = new Map(), marks = []
+  let found = new Map(), marks = [], news = []
+  // Tô xanh chỗ AI vừa viết, tô vàng chỗ AI để trống cho người dùng điền
+  function showNews(ids, pick) {
+    const els = ids.map(id => [id, byId(id)]).filter(x => x[1])
+    news = els.map(([id, el]) => ({ el, id, fresh: true }))
+    for (const [, el] of els) {
+      const w = document.createTreeWalker(el, NodeFilter.SHOW_TEXT)
+      for (let n; (n = w.nextNode());) for (const m of n.data.matchAll(/\[cần bổ sung:[^\]]*\]/g)) { const range = document.createRange(); range.setStart(n, m.index); range.setEnd(n, m.index + m[0].length); news.push({ el, range }) }
+    }
+    const at = pick && byId(pick), t = at && target(at)
+    select(at || null, t?.el === at ? t?.kind : 'box')
+    const top = e => e.getBoundingClientRect().top, first = els.map(x => x[1]).sort((a, b) => top(a) - top(b))[0]
+    if (first && (top(first) < 0 || top(first) > innerHeight * 0.7)) first.scrollIntoView({ block: 'center', behavior: 'instant' })
+  }
   // Tô vàng mọi chỗ có lỗi khi bảng Khám lỗi đang mở
   function setMarks(on, skip = []) {
     marks = !on ? [] : [...found.values()].filter(i => !skip.includes(i.key)).flatMap(i => i.els.map(el => ({ el, id: idOf(el) })))
@@ -687,6 +704,7 @@ function startAgent() {
     fix: m => fixIssue(m.key),
     fixAll: async m => { await commit(); return fixAll(m.skip) },
     marks: m => setMarks(m.on, m.skip),
+    news: async m => { await commit(); showNews(m.ids, m.pick) },
     charset: async () => { await commit(); await op({ op: 'charset' }) },
     patch: m => { if (m.patch && !patchPage(m.patch)) setTimeout(() => reload(), 0) },
     commit,

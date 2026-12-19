@@ -67,20 +67,20 @@ function tools() {
       : 'Bấm vào chữ hoặc hình để sửa'
 }
 
-bke.onState(s => { if (doc) Object.assign(doc, s); tools() })
+bke.onState(s => { if (doc) Object.assign(doc, s); if (ai.result && !ai.busy && !s.ai) closeResult(); tools() })
 bke.onEvent(e => {
   if (e.type === 'select') {
     if (e.sel?.id !== sel?.id) closePalette()
     sel = e.sel
     if (sel?.kind !== 'svgtext') $('svgEdit').hidden = true
-    tools()
+    tools(); aiScope()
   } else if (e.type === 'svgtext') { $('svgEdit').hidden = false; $('svgText').value = sel.text; $('svgText').focus(); $('svgText').select() }
   else if (e.type === 'locked') toast('Phần này do code của trang tự tạo, bản này chưa sửa được.')
   else if (e.type === 'note') toast(e.text)
   else if (e.type === 'key') key(e.key, e.shift)
   else if (e.type === 'image') useImage(e)
   else if (e.type === 'dropFile') open(e.path)
-  else if (e.type === 'loaded') { if (check.auto) autoCheck(); sel = null; if (mode !== 'edit') agent({ cmd: 'mode', mode }); tools() }
+  else if (e.type === 'loaded') { if (check.auto) autoCheck(); sel = null; if (mode !== 'edit') agent({ cmd: 'mode', mode }); tools(); aiScope(); if (ai.result) agent({ cmd: 'news', ids: ai.result.touched }) }
 })
 
 // ---- Mở, lưu, xuất ----
@@ -91,7 +91,7 @@ async function open(file) {
 }
 function show(r) {
   closePalette()
-  resetCheck()
+  resetCheck(); resetAi()
   if (doc) $('toast').classList.remove('show')
   doc = r; sel = null; mode = 'edit'
   $('svgEdit').hidden = true
@@ -112,7 +112,7 @@ async function save() {
   if (isPdf()) await finishTyping()
   else if (!$('svgEdit').hidden) await svgDone()
   const r = await ask(bke.save())
-  if (r?.ok) toast(r.first ? `Đã lưu. Bản gốc được giữ ở file "${r.original}".` : 'Đã lưu.')
+  if (r?.ok) toast((r.todo ? `Còn ${r.todo} chỗ ghi "[cần bổ sung]" chưa điền. ` : '') + (r.first ? `Đã lưu. Bản gốc được giữ ở file "${r.original}".` : 'Đã lưu.'))
 }
 $('open').onclick = $('openBig').onclick = () => open()
 $('save').onclick = save
@@ -350,7 +350,7 @@ function key(k, shift) {
 }
 window.addEventListener('keydown', e => {
   if (!$('updating').hidden) return e.preventDefault()
-  const k = e.key.toLowerCase(), typing = e.target.isContentEditable || e.target.tagName === 'INPUT'
+  const k = e.key.toLowerCase(), typing = e.target.isContentEditable || /^(INPUT|TEXTAREA)$/.test(e.target.tagName)
   if (k === 'escape' && pal) return cancelColor()
   if (e.ctrlKey && ['s', 'o'].includes(k)) { e.preventDefault(); key(k) }
   else if (e.ctrlKey && ['z', 'y'].includes(k) && !typing) { e.preventDefault(); key(k, e.shiftKey) }
@@ -657,7 +657,7 @@ function explain(i) {
 
 // Giữ nguyên bề rộng trang khi mở bảng bên phải: thu nhỏ cả trang thay vì làm nó hẹp lại
 function fitFrame(view = viewing()) {
-  const f = $('frame'), main = f.parentElement, on = check.open && !view && doc?.kind === 'html'
+  const f = $('frame'), main = f.parentElement, on = (check.open || ai.open) && !view && doc?.kind === 'html'
   if (!on) { f.style.cssText = ''; return }
   const k = main.clientWidth / $('stage').clientWidth
   f.style.cssText = `width:${100 / k}%;height:${100 / k}%;transform:scale(${k});transform-origin:0 0`
@@ -670,6 +670,7 @@ function resetCheck() {
   showCount(); togglePanel(false)
 }
 function togglePanel(on) {
+  if (on) toggleAi(false)
   check.open = on
   $('panel').hidden = !on
   $('check').classList.toggle('on', on); $('check').setAttribute('aria-expanded', on)
@@ -848,6 +849,124 @@ async function fix(i, button) {
   check.done = doneCard('Đã sửa: ' + name.toLowerCase(), extra || 'Xem lại trên trang. Bạn có ưng không?', steps, /^(mang|bangma)$/.test(i.type))
   drawIssues()
   $('issues').scrollTop = 0
+}
+
+// ---- Trợ lý AI ----
+const ai = { open: false, agreed: false, found: true, busy: false, result: null, scope: null, n: 0 }
+function drawAi() {
+  const part = ai.busy ? 'aiBusy' : !ai.agreed ? 'aiStart' : ai.result ? 'aiDone' : 'aiWork'
+  for (const p of ['aiStart', 'aiWork', 'aiBusy', 'aiDone']) $(p).hidden = p !== part
+  $('aiFoot').hidden = !ai.agreed || ai.busy
+  $('aiConnect').textContent = ai.found ? 'Kết nối Claude' : 'Mở trang tải Claude Code'
+  const s = ai.scope
+  $('aiTarget').replaceChildren(s ? 'Đang sửa: ' : 'Hãy bấm vào đoạn chữ muốn sửa trên trang.', ...(s ? [el('b', { textContent: `"${s.label}"` })] : []))
+  for (const b of document.querySelectorAll('#aiTasks button, #aiWider, #aiSend')) b.disabled = !s
+}
+async function aiScope() {
+  if (!ai.open) return
+  const n = ++ai.n, ok = sel?.id != null && (sel.kind === 'text' || sel.kind === 'box'), s = ok ? await bke.aiScope(sel.id) : null
+  if (n !== ai.n) return
+  ai.scope = s && !s.error ? s : null
+  drawAi()
+}
+async function toggleAi(on) {
+  if (on === ai.open) return
+  if (on && check.open) togglePanel(false)
+  if (!on && ai.busy) bke.aiStop()
+  if (!on && ai.result) closeResult()
+  ai.open = on
+  $('aiPanel').hidden = !on
+  $('ai').classList.toggle('on', on); $('ai').setAttribute('aria-expanded', on)
+  fitFrame()
+  if (!on) return
+  const s = await ask(bke.aiState())
+  if (s) Object.assign(ai, s)
+  $('aiStartNote').textContent = ai.agreed || ai.found ? '' : 'Máy này chưa có Claude Code. Tải và cài xong, quay lại đây bấm kết nối.'
+  drawAi(); aiScope()
+}
+function resetAi() { ai.result = null; ai.scope = null; toggleAi(false) }
+$('ai').onclick = () => { cancelColor(); toggleAi(!ai.open) }
+$('aiClose').onclick = () => toggleAi(false)
+// Cài xong Claude Code rồi quay lại app thì tự nhận ra
+window.addEventListener('focus', async () => {
+  if (!ai.open || ai.agreed || ai.found || ai.busy) return
+  const s = await bke.aiState()
+  if (s?.found) { ai.found = true; $('aiStartNote').textContent = 'Đã thấy Claude Code. Bấm nút để kết nối.'; drawAi() }
+})
+
+// Chạy một việc có màn hình chờ; trả về null nếu bị dừng hoặc lỗi
+async function aiRun(text, p) {
+  const t0 = Date.now(), tick = () => { const s = Math.round((Date.now() - t0) / 1000); $('aiBusyText').textContent = text + (s > 2 ? ` ${s} giây` : '') }
+  $('toast').classList.remove('show')
+  ai.busy = true; tick(); drawAi()
+  const timer = setInterval(tick, 1000)
+  let r
+  try { r = await p() } finally { clearInterval(timer); ai.busy = false }
+  if (r?.error) toast(r.error)
+  else if (r?.stop) {
+    if (r.stop !== 'dung') toast(r.text)
+    if (r.stop === 'dang-nhap') ai.agreed = false
+    if (r.stop === 'chua-cai') ai.agreed = ai.found = false
+  }
+  drawAi()
+  return !r || r.error || r.stop ? null : r
+}
+$('aiConnect').onclick = async () => {
+  if (!ai.found) return ask(bke.openClaudePage())
+  $('aiStartNote').textContent = ''
+  if (!(await aiRun('Đang kết nối. Nếu trình duyệt mở trang đăng nhập Claude, hãy đăng nhập ở đó.', bke.aiConnect))) return
+  ai.agreed = true; drawAi(); aiScope()
+}
+$('aiForget').onclick = async () => {
+  if (ai.result) closeResult()
+  await ask(bke.aiForget())
+  ai.agreed = false
+  $('aiStartNote').textContent = 'Đã ngắt. App không gửi gì tới Claude nữa. Tài khoản Claude trên máy vẫn giữ nguyên.'
+  drawAi()
+}
+$('aiStop').onclick = () => bke.aiStop()
+$('aiWider').onclick = () => agent({ cmd: 'parent' })
+async function aiWrite(o) {
+  const d = doc.file, r = await aiRun('AI đang viết...', () => bke.aiWrite(o))
+  if (!r || doc.file !== d) return false
+  ai.result = { ...r, ask: o }
+  $('aiSummary').textContent = r.summary + (r.todo ? ` Còn ${r.todo} chỗ tô vàng cần bạn điền thông tin.` : '') + (r.cut ? ' Tài liệu rất dài nên AI chỉ đọc phần quanh chỗ này.' : '')
+  $('aiMore').value = ''
+  if (!ai.open) { closeResult(); return true }
+  drawAi()
+  await agent({ cmd: 'news', ids: r.touched })
+  return true
+}
+for (const b of document.querySelectorAll('[data-ai]')) b.onclick = () => aiWrite({ id: sel?.id, task: b.dataset.ai })
+$('aiSend').onclick = async () => {
+  const want = $('aiNote').value.trim()
+  if (!want) return $('aiNote').focus()
+  if (await aiWrite({ id: sel?.id, task: 'khac', want })) $('aiNote').value = ''
+}
+// Giữ kết quả: bỏ tô màu, chọn lại chỗ vừa làm. Người dùng sửa tiếp trên trang cũng tính là giữ
+function closeResult(pick) {
+  ai.result = null
+  drawAi()
+  return agent({ cmd: 'news', ids: [], pick })
+}
+async function aiUndo() {
+  ai.busy = true // lần hoàn tác này không phải do người dùng tự sửa
+  try {
+    const r = await ask(bke.aiBack())
+    if (r?.changed) toast('Trang đã được sửa thêm nên không tự trả lại được. Hãy dùng nút Hoàn tác.')
+    return !!r?.ok
+  } finally { ai.busy = false }
+}
+$('aiKeep').onclick = () => closeResult(ai.result.scope)
+$('aiBack').onclick = async () => { const at = ai.result.scope; await aiUndo(); closeResult(at) }
+$('aiAgain').onclick = async () => {
+  const old = ai.result, note = $('aiMore').value
+  if (!(await aiUndo())) return closeResult(old.scope)
+  await closeResult()
+  if (await aiWrite({ ...old.ask, scope: old.scope, before: { tom_tat: old.summary, viec: old.items }, note }) || !doc.redo) return
+  // Không viết lại được thì đưa bản vừa rồi trở về
+  await agent({ cmd: 'redo' })
+  toast('Chưa viết lại được nên vẫn giữ bản vừa rồi. Không ưng thì bấm Hoàn tác.')
 }
 
 // ---- Bản mới ----

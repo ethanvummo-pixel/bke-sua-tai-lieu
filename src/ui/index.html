@@ -23,6 +23,7 @@
   <div class="gap"></div>
   <button id="update" hidden></button>
   <div class="grp">
+    <button id="ai" class="doc" title="Nhờ AI viết kỹ hơn, thêm bước, viết gọn lại" aria-expanded="false" data-for="html" disabled><svg viewBox="0 0 24 24"><path d="M10 4l1.8 5.2L17 11l-5.2 1.8L10 18l-1.8-5.2L3 11l5.2-1.8zM18 3v4M16 5h4M18 17v4M16 19h4"/></svg>Trợ lý AI</button>
     <button id="check" class="doc" title="Tìm lỗi font, chữ đè hình, chữ tràn khung" aria-expanded="false" disabled><svg viewBox="0 0 24 24"><path d="M3 12h4l3-7 4 14 3-7h4"/></svg><span>Khám lỗi</span><b id="checkCount" hidden></b></button>
     <button id="view" class="doc main" title="Xem tài liệu như người nhận sẽ thấy (F5)" disabled><svg viewBox="0 0 24 24"><path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>Xem</button>
     <div class="menu right"><button data-menu class="doc" id="export" disabled><svg viewBox="0 0 24 24"><path d="M12 15V3M8 7l4-4 4 4M5 12v8h14v-8"/></svg>Xuất ▾</button>
@@ -88,11 +89,46 @@
   <iframe id="frame" hidden></iframe>
   <div id="pdf" hidden></div>
 </main>
-<aside id="panel" aria-label="Khám lỗi" hidden>
+<aside id="panel" class="side" aria-label="Khám lỗi" hidden>
   <header><h2>Khám lỗi</h2><button id="panelClose" class="ico" title="Đóng" aria-label="Đóng">×</button></header>
   <p id="panelSum" role="status"></p>
   <div id="issues"></div>
   <footer><button id="fixAll" class="main">Sửa toàn bộ</button><button id="rescan">Khám lại</button></footer>
+</aside>
+<aside id="aiPanel" class="side" aria-label="Trợ lý AI" hidden>
+  <header><h2>Trợ lý AI</h2><button id="aiClose" class="ico" title="Đóng" aria-label="Đóng">×</button></header>
+  <div id="aiBody">
+    <section id="aiStart">
+      <p>AI giúp viết kỹ hơn, thêm bước còn thiếu, viết gọn lại ngay trên tài liệu.</p>
+      <p>App chạy Claude Code có trên máy, dùng tài khoản Claude của bạn.</p>
+      <p class="warn">Mỗi lần dùng, <b>chữ trong tài liệu được gửi tới Claude</b>. Hình và tên file không gửi. Tài liệu không được phép đưa ra ngoài thì đừng dùng.</p>
+      <button id="aiConnect" class="main">Kết nối Claude</button>
+      <p id="aiStartNote" role="status"></p>
+    </section>
+    <section id="aiWork">
+      <p id="aiTarget"></p>
+      <button id="aiWider">Chọn khung lớn hơn</button>
+      <div id="aiTasks">
+        <button data-ai="ky"><b>Viết kỹ hơn</b><span>Giải thích rõ, thêm ví dụ</span></button>
+        <button data-ai="buoc"><b>Thêm bước còn thiếu</b><span>Bổ sung vào cả danh sách chứa chỗ đang chọn</span></button>
+        <button data-ai="gon"><b>Viết gọn lại</b><span>Ngắn hơn, giữ đủ ý chính</span></button>
+        <button data-ai="de"><b>Viết dễ hiểu hơn</b><span>Bỏ từ chuyên môn</span></button>
+      </div>
+      <label for="aiNote">Yêu cầu khác</label>
+      <textarea id="aiNote" rows="3" maxlength="2000" placeholder="Ví dụ: thêm một câu mở đầu thân thiện"></textarea>
+      <button id="aiSend">Viết theo yêu cầu này</button>
+    </section>
+    <section id="aiBusy"><svg class="turn" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.6-5.9M20 3v4.5h-4.5"/></svg><p id="aiBusyText"></p><button id="aiStop">Dừng</button></section>
+    <section id="aiDone">
+      <div class="result"><h3>AI đã viết xong</h3><p id="aiSummary" role="status"></p></div>
+      <p>Chỗ mới được tô xanh trên trang. AI có thể viết sai, hãy đọc lại trước khi giữ.</p>
+      <div class="acts"><button id="aiKeep" class="main">Giữ lại</button><button id="aiBack">Trả lại như cũ</button></div>
+      <label for="aiMore">Chưa ưng? Nhắn thêm cho AI</label>
+      <textarea id="aiMore" rows="2" maxlength="2000" placeholder="Ví dụ: ngắn hơn một chút"></textarea>
+      <button id="aiAgain">Viết lại</button>
+    </section>
+  </div>
+  <footer id="aiFoot"><span>Đang dùng Claude</span><button id="aiForget">Ngắt kết nối</button></footer>
 </aside>
 </div>
 

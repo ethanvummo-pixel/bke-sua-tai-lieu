@@ -32,7 +32,7 @@ else {
   await Promise.all([job(['node_modules/electron-builder/cli.js', '--win', 'nsis', '--publish', 'never']), tested && job(['--test', 'test/*.test.mjs'])])
   if (tested) {
     // Các bài này điều khiển cửa sổ thật nên phải chạy lần lượt
-    for (const t of ['run', 'kham-loi', 'co-dan', 'mo-lai']) run(process.execPath, [`test/e2e/${t}.mjs`], { env: { ...process.env, BKE_EXE: path.join(root, 'dist/win-unpacked', pkg.build.productName + '.exe') } })
+    for (const t of ['run', 'kham-loi', 'co-dan', 'tro-ly-ai', 'mo-lai']) run(process.execPath, [`test/e2e/${t}.mjs`], { env: { ...process.env, BKE_EXE: path.join(root, 'dist/win-unpacked', pkg.build.productName + '.exe') } })
   } else console.warn('Không có thư mục test: bỏ qua phần kiểm tra')
   for (const f of files) if (!fs.existsSync(path.join(root, f))) stop('thiếu ' + f)
   if (tested) fs.writeFileSync(stamp, sign())

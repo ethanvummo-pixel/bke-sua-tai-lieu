@@ -8,6 +8,8 @@ import { vietFamilies } from './core/fonts.mjs'
 import { update, startUpdater, checkNow, installNow, takeReopen } from './core/updater.mjs'
 import { bundle } from './core/bundle.mjs'
 import { tidy } from './core/vietnamese.mjs'
+import { write } from './core/ai.mjs'
+import { askClaude, findClaude, loggedIn, login, aiError } from './core/claude.mjs'
 import { kindOf, decodeHtml, encodeHtml, safeWrite, keepOriginal, hasOriginal, originalPath, stamp } from './core/files.mjs'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
@@ -59,7 +61,7 @@ function createWindow(file) {
     e.preventDefault()
     confirmLeave(st).then(ok => { if (ok) { st.force = true; win.close() } }, err => fail(st, err))
   })
-  win.on('closed', () => docs.delete(id))
+  win.on('closed', () => { st.job?.abort(); docs.delete(id) })
   win.on('page-title-updated', e => e.preventDefault())
   // Vừa cập nhật xong thì hiện cửa sổ ngay, đừng để màn hình trống
   if (process.argv.includes('--updated')) win.show(); else win.once('ready-to-show', () => win.show())
@@ -69,6 +71,7 @@ function createWindow(file) {
 const isDirty = st => st.editing || !!(st.html?.dirty || st.pdf?.dirty)
 const status = st => ({
   file: st.file, name: st.file && path.basename(st.file), kind: st.kind, dirty: isDirty(st), original: st.original,
+  ai: !!st.aiAfter && st.html?.s === st.aiAfter, // trang vẫn đúng như lúc AI vừa viết xong
   undo: st.html ? st.html.undoStack.length > 0 : !!st.pdf?.depth, redo: st.html ? st.html.redoStack.length > 0 : !!st.pdf?.ahead,
 })
 function refresh(st) {
@@ -98,7 +101,8 @@ async function load(st, file) {
     info = { ...pdf.info(), scan: pdf.isScan() }
   }
   st.pdf?.doc.destroy()
-  Object.assign(st, { file, kind, html, pdf, editing: false, signOk: false, stamp: await stamp(file), original: await hasOriginal(file) })
+  st.job?.abort()
+  Object.assign(st, { aiAfter: null, file, kind, html, pdf, editing: false, signOk: false, stamp: await stamp(file), original: await hasOriginal(file) })
   refresh(st)
   return { ...status(st), url: html && docUrl(st), info }
 }
@@ -131,7 +135,7 @@ async function save(st) {
     ;(st.html || st.pdf).markSaved()
     st.editing = false; st.stamp = await stamp(st.file); st.original = await hasOriginal(st.file)
     refresh(st)
-    return { ok: true, first, original: path.basename(originalPath(st.file)) }
+    return { ok: true, first, original: path.basename(originalPath(st.file)), todo: st.html ? st.html.source.split('[cần bổ sung:').length - 1 : 0 }
   } catch (e) {
     const busy = ['EBUSY', 'EPERM', 'EACCES'].includes(e.code)
     await box(st, { type: 'error', message: 'Chưa lưu được file.', detail: busy ? 'File đang được chương trình khác mở hoặc bị khóa. Hãy đóng chương trình đó rồi lưu lại, hoặc dùng "Lưu thành file mới".' : e.message })
@@ -215,6 +219,49 @@ handle('html:bundle', async st => {
 })
 handle('html:text', (st, id) => ({ text: st.html.textOf(id) }))
 
+// ---- Trợ lý AI ----
+const aiFile = () => path.join(app.getPath('userData'), 'tro-ly-ai.json')
+const agreed = () => fs.readFile(aiFile(), 'utf8').then(t => JSON.parse(t).agreed === true).catch(() => false)
+// Mỗi cửa sổ chỉ chạy một việc AI; bấm Dừng thì hủy việc đó
+async function job(st, fn) {
+  st.job?.abort()
+  const me = st.job = new AbortController()
+  try { return await fn(me.signal) } catch (e) { if (e instanceof Error && e.constructor.name === 'AiError') return { stop: e.code, text: e.message }; throw e } finally { if (st.job === me) st.job = null }
+}
+handle('ai:state', async () => ({ agreed: await agreed(), found: !!findClaude() }))
+handle('ai:connect', st => job(st, async signal => {
+  if (!(await loggedIn(signal))) { await login(signal); st.win.focus() }
+  await fs.writeFile(aiFile(), JSON.stringify({ agreed: true }))
+  return { ok: true }
+}))
+handle('ai:forget', () => fs.rm(aiFile(), { force: true }))
+handle('ai:stop', st => { st.job?.abort() })
+handle('ai:scope', (st, id) => st.html?.scope(id))
+handle('ai:write', (st, o) => job(st, async signal => {
+  if (!(await agreed())) throw aiError('dang-nhap')
+  await commit(st)
+  const doc = st.html, src = doc.s, at = o.scope ?? doc.scope(o.id, o.task === 'buoc')?.id
+  if (!at) throw new Error('Hãy bấm vào một đoạn chữ trước.')
+  const r = await write(src, at, { ...o, send: askClaude, signal })
+  if (signal.aborted) throw aiError('dung')
+  await commit(st)
+  if (st.html !== doc || doc.s !== src) throw new Error('Tài liệu vừa thay đổi trong lúc AI viết nên kết quả bị bỏ. Hãy thử lại.')
+  const done = doc.run({ op: 'ai', items: r.items })
+  if (!done.patch) throw new Error('AI thấy phần này đã ổn nên không sửa gì.')
+  st.aiAfter = doc.s
+  refresh(st)
+  await ask(st, { cmd: 'patch', patch: done.patch })
+  return { summary: r.summary, items: r.items, scope: at, touched: done.touched, cut: r.cut, todo: JSON.stringify(r.items).split('[cần bổ sung:').length - 1 }
+}))
+// Trả lại như cũ, chỉ khi từ lúc AI viết xong chưa ai sửa gì thêm
+handle('ai:back', async st => {
+  await commit(st)
+  if (!st.aiAfter || st.html?.s !== st.aiAfter) return { changed: true }
+  st.aiAfter = null
+  await ask(st, { cmd: 'undoMany', n: 1 })
+  return { ok: true }
+})
+
 // Từ giao diện
 let fresh = process.argv.includes('--updated') // vừa được bộ cài mở lại sau khi cập nhật
 handle('ready', st => { const file = st.pending; st.pending = null; const updated = fresh; fresh = false; return { fonts: vietFamilies(), file, version: app.getVersion(), update, updated } })
@@ -259,6 +306,7 @@ handle('export', async (st, kind, paper) => {
   return { file: to, name: path.basename(to) }
 })
 handle('openOutside', async (st, file) => { if (kindOf(file)) await shell.openPath(file) })
+handle('openClaudePage', () => shell.openExternal('https://claude.com/product/claude-code'))
 handle('pickImage', async st => {
   const r = await dialog.showOpenDialog(st.win, { title: 'Chọn hình', filters: [{ name: 'Hình', extensions: ['png', 'jpg', 'jpeg', 'webp', 'gif', 'svg', 'bmp'] }], properties: ['openFile'] })
   if (r.canceled) return null

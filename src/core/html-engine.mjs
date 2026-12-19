@@ -2,6 +2,7 @@
 // Mọi lệnh chỉ thay đúng đoạn mã liên quan; khi lưu thì bỏ mã số, phần còn lại y nguyên.
 import { parse } from 'parse5'
 import { recode } from './vietnamese.mjs'
+import { outline, applyItems, listAround, label } from './outline.mjs'
 
 export const ATTR = 'data-bke-id'
 const STRIP = new RegExp(` ${ATTR}="\\d+"`, 'g')
@@ -14,7 +15,7 @@ const INSERT_INSIDE = new Set(['td', 'th', 'li', 'body'])
 const GRID_ID = 'bke-cot'
 
 export const strip = s => s.replace(STRIP, '')
-const escText = t => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/\u00a0/g, '&nbsp;')
+export const escText = t => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/\u00a0/g, '&nbsp;')
 export const escAttr = t => String(t).replace(/&/g, '&amp;').replace(/"/g, '&quot;')
 
 export function parseStyle(css) {
@@ -119,6 +120,18 @@ export class HtmlDoc {
     }
     rec(e.node)
     return t
+  }
+
+  // Khối chữ mà Trợ lý AI sẽ làm việc khi đang chọn phần tử này
+  scope(id, whole) {
+    if (!this.textOf(id)?.trim()) return null
+    const map = outline(this.s)
+    for (let e = this.#index().get(String(id)); e; e = this.#index().get(this.#attrOf(e.parent))) {
+      if (!map.has(+e.id)) continue
+      const at = whole ? listAround(map, +e.id) : +e.id
+      return { id: at, label: label(map.get(at)) }
+    }
+    return null
   }
 
   #startTag(e, changes) {
@@ -317,6 +330,7 @@ export class HtmlDoc {
         next = this.#cuts(cuts)
         break
       }
+      case 'ai': next = applyItems(before, op.items, outline(before)); break
       case 'charset': {
         const head = [...this.#index().values()].find(e => e.tag === 'head'), at = head ? head.innerFrom : /^\s*(<!doctype[^>]*>)?/i.exec(before)[0].length
         next = splice(at, at, '<meta charset="utf-8">')
@@ -338,7 +352,21 @@ export class HtmlDoc {
     this.redoStack = []
     this.s = next
     if (op.op === 'insert' || op.op === 'duplicate' || (op.op === 'image' && select === null)) select = String(firstNew)
+    if (op.op === 'ai') return { select: null, ...this.#aiPatch(op.items, firstNew) }
     return { patch: this.#patch(before, next), select }
+  }
+
+  // Chỉ động vào đúng các khối AI sửa hoặc thêm, trang không bị nạp lại
+  #aiPatch(items, firstNew) {
+    const map = this.#index(), list = [], touched = [], edited = new Set(items.filter(v => v.loai === 'sua').map(v => String(v.khoi))), fresh = n => +this.#attrOf(n) >= firstNew
+    for (const e of map.values()) {
+      if (edited.has(e.id)) { list.push({ type: 'inner', id: e.id, html: this.s.slice(e.innerFrom, e.innerTo) }); touched.push(e.id) }
+      if (!fresh(e.node) || fresh(e.parent)) continue
+      const around = e.parent.childNodes.filter(n => n.tagName)
+      list.push({ type: 'after', id: this.#attrOf(around[around.indexOf(e.node) - 1]), html: this.s.slice(e.from, e.to) })
+      touched.push(e.id)
+    }
+    return { patch: { type: 'many', list }, touched }
   }
 
   #colgroup(widths) { return `<colgroup>${widths.map(w => `<col style="width:${w}%">`).join('')}</colgroup>` }
@@ -366,7 +394,7 @@ export class HtmlDoc {
     return true
   }
 
-  #attrOf(node) { return node.attrs.find(a => a.name === ATTR)?.value }
+  #attrOf(node) { return node?.attrs?.find(a => a.name === ATTR)?.value }
 
   #fine(A, B, b) {
     if (A.size !== B.size || [...A.keys()].join() !== [...B.keys()].join()) return null
