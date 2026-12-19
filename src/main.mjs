@@ -61,7 +61,8 @@ function createWindow(file) {
   })
   win.on('closed', () => docs.delete(id))
   win.on('page-title-updated', e => e.preventDefault())
-  win.once('ready-to-show', () => win.show())
+  // Vừa cập nhật xong thì hiện cửa sổ ngay, đừng để màn hình trống
+  if (process.argv.includes('--updated')) win.show(); else win.once('ready-to-show', () => win.show())
   win.loadFile(path.join(here, 'ui', 'index.html'))
 }
 
@@ -139,12 +140,12 @@ async function save(st) {
 }
 
 // Gửi lệnh cho trang đang sửa và chờ trả lời
-function ask(st, msg) {
+function ask(st, msg, wait = msg.cmd === 'fixAll' ? 180000 : 15000) {
   const frame = st.win.webContents.mainFrame.frames.find(f => f.url.startsWith('bke-doc://'))
   if (!frame) return Promise.resolve(null)
   return new Promise((res, rej) => {
     const n = ++st.n
-    const timer = setTimeout(() => { st.waits.delete(n); rej(new Error('Trang không phản hồi')) }, 15000)
+    const timer = setTimeout(() => { st.waits.delete(n); rej(new Error('Trang không phản hồi')) }, wait)
     st.waits.set(n, r => { clearTimeout(timer); r?.error ? rej(new Error(r.error)) : res(r) })
     frame.send('agent', { n, msg })
   })
@@ -208,7 +209,8 @@ handle('html:bundle', async st => {
 handle('html:text', (st, id) => ({ text: st.html.textOf(id) }))
 
 // Từ giao diện
-handle('ready', st => { const file = st.pending; st.pending = null; return { fonts: vietFamilies(), file, version: app.getVersion(), update } })
+let fresh = process.argv.includes('--updated') // vừa được bộ cài mở lại sau khi cập nhật
+handle('ready', st => { const file = st.pending; st.pending = null; const updated = fresh; fresh = false; return { fonts: vietFamilies(), file, version: app.getVersion(), update, updated } })
 handle('agent', (st, msg) => ask(st, msg))
 handle('open', async (st, file) => {
   if (!file) {
@@ -225,7 +227,9 @@ handle('update:install', async () => {
   const all = [...docs.values()].filter(s => s.win)
   for (const s of all) if (!(await confirmLeave(s))) return
   for (const s of all) s.force = true
-  installNow(all.map(s => s.file).filter(Boolean))
+  if (await installNow(all.map(s => s.file).filter(Boolean))) return
+  for (const s of all) s.force = false
+  throw new Error('Chưa cập nhật được. App vẫn dùng bình thường, hãy thử lại sau.')
 })
 handle('saveAs', async st => {
   await commit(st)
@@ -258,7 +262,7 @@ handle('fullscreen', (st, on) => { st.win.setFullScreen(on) })
 handle('typing', (st, on) => { if (st.editing !== on) { st.editing = on; refresh(st) } })
 handle('pdf:page', (st, i, scale) => ({ png: st.pdf.render(i, Math.min(4, scale)), ...st.pdf.view(i) }))
 handle('pdf:check', (st, i) => (i < st.pdf.count ? { list: st.pdf.check(i) } : { done: true, fonts: st.pdf.looseFonts() }))
-const PDF_OPS = new Set(['fixIssue', 'editText', 'moveText', 'addText', 'removeImage', 'placeImage', 'replaceImage', 'addImage', 'undo', 'redo'])
+const PDF_OPS = new Set(['fixIssue', 'fixAll', 'editText', 'moveText', 'addText', 'removeImage', 'placeImage', 'replaceImage', 'addImage', 'undo', 'redo'])
 handle('pdf:op', (st, name, ...a) => {
   if (!PDF_OPS.has(name)) throw new Error('Lệnh không hỗ trợ')
   const r = st.pdf[name](...a)

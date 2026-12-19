@@ -10,15 +10,19 @@ const reopenFile = () => path.join(app.getPath('userData'), 'mo-lai.json')
 
 export const update = { state: 'idle', version: null }
 
+let tell = () => {}
+function change(state, version = update.version) { Object.assign(update, { state, version }); tell(update) }
+
 export function startUpdater(notify) {
   if (!app.isPackaged) return
-  const set = (state, version = update.version) => { Object.assign(update, { state, version }); notify(update) }
+  tell = notify
+  const set = change
   autoUpdater.logger = null
   autoUpdater.autoDownload = true
   autoUpdater.autoInstallOnAppQuit = true
   autoUpdater.on('update-available', i => set('loading', i.version))
   autoUpdater.on('update-downloaded', i => set('ready', i.version))
-  autoUpdater.on('error', () => { if (update.state !== 'ready') set('idle', null) })
+  autoUpdater.on('error', () => { if (update.state === 'installing') set('ready'); else if (update.state !== 'ready') set('idle', null) })
   const check = () => { if (update.state === 'idle') autoUpdater.checkForUpdates().catch(() => {}) }
   setTimeout(check, 3000)
   setInterval(check, EVERY).unref()
@@ -35,10 +39,18 @@ export async function checkNow() {
   } catch { return { text: 'Chưa kiểm tra được bản mới. Hãy xem lại kết nối mạng rồi thử lại.' } }
 }
 
-export function installNow(files) {
-  if (update.state !== 'ready') return
+// App chỉ đóng khi cửa sổ của bộ cài đã hiện, để người dùng luôn thấy có việc đang chạy
+export async function installNow(files) {
+  if (update.state !== 'ready') return false
+  const flag = path.join(path.dirname(autoUpdater.installerPath), 'da-hien.txt')
+  fs.rmSync(flag, { force: true })
   try { fs.writeFileSync(reopenFile(), JSON.stringify(files)) } catch { /* không mở lại được file thì thôi */ }
-  autoUpdater.quitAndInstall(true, true)
+  change('installing')
+  if (!autoUpdater.install(true, true)) change('ready')
+  for (const end = Date.now() + 15000; update.state === 'installing' && Date.now() < end && !fs.existsSync(flag);) await new Promise(r => setTimeout(r, 60))
+  if (update.state !== 'installing') { fs.rmSync(reopenFile(), { force: true }); return false }
+  app.quit()
+  return true
 }
 
 // Các file đang mở trước khi cập nhật

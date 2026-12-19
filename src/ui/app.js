@@ -92,8 +92,8 @@ async function open(file) {
 function show(r) {
   closePalette()
   resetCheck()
+  if (doc) $('toast').classList.remove('show')
   doc = r; sel = null; mode = 'edit'
-  $('toast').classList.remove('show')
   $('svgEdit').hidden = true
   $('empty').hidden = true
   $('frame').hidden = r.kind !== 'html'; $('pdf').hidden = r.kind !== 'pdf'
@@ -321,7 +321,6 @@ async function view(on) {
   await setMode(on ? 'preview' : 'edit')
   device(false)
   $('toast').classList.remove('show')
-  $('devices').hidden = isPdf() // trang PDF không đổi theo màn hình
   document.body.classList.toggle('viewing', on)
   await bke.fullscreen(on)
   if (on && !isPdf()) $('frame').focus()
@@ -329,8 +328,9 @@ async function view(on) {
 }
 $('view').onclick = () => view(true)
 $('back').onclick = () => view(false)
-$('pc').onclick = () => { device(false); $('frame').focus() }
-$('phone').onclick = () => { device(true); $('frame').focus() }
+const pickDevice = phone => { device(phone); if (isPdf()) { layoutPdf(); $('pdf').scrollTop = 0 } else $('frame').focus() }
+$('pc').onclick = () => pickDevice(false)
+$('phone').onclick = () => pickDevice(true)
 
 const undo = async () => { if (isPdf()) { await finishTyping(); pdfRun('undo') } else agent({ cmd: 'undo' }) }
 const redo = async () => { if (isPdf()) { await finishTyping(); pdfRun('redo') } else agent({ cmd: 'redo' }) }
@@ -349,6 +349,7 @@ function key(k, shift) {
   else if (k === 'u') $('underline').click()
 }
 window.addEventListener('keydown', e => {
+  if (!$('updating').hidden) return e.preventDefault()
   const k = e.key.toLowerCase(), typing = e.target.isContentEditable || e.target.tagName === 'INPUT'
   if (k === 'escape' && pal) return cancelColor()
   if (e.ctrlKey && ['s', 'o'].includes(k)) { e.preventDefault(); key(k) }
@@ -375,7 +376,8 @@ window.addEventListener('drop', e => {
 const PT = 96 / 72
 const scale = i => {
   if (!viewing()) return PT * pdf.zoom
-  const p = pdf.pages[i], w = $('pdf').clientWidth - 40, h = $('pdf').clientHeight - 36
+  const p = pdf.pages[i], w = $('pdf').clientWidth - (document.body.classList.contains('phone') ? 12 : 40), h = $('pdf').clientHeight - 36
+  if (document.body.classList.contains('phone')) return w / p.w // như mở trên điện thoại: vừa bề ngang
   // Trang ngang hiện trọn một màn hình, trang dọc hiện đủ rộng để đọc
   return p.w > p.h ? Math.min(w / p.w, h / p.h) : Math.min(w, 1000) / p.w
 }
@@ -435,6 +437,7 @@ async function draw(i) {
     if (pdf.sel?.kind === 'image' && pdf.sel.i === i && pdf.sel.o.n === o.n) markImage(h)
   }
   for (const o of v.texts) hit(o, 'text')
+  markPage(i)
   return v
 }
 function markImage(h) {
@@ -670,7 +673,7 @@ function togglePanel(on) {
   check.open = on
   $('panel').hidden = !on
   $('check').classList.toggle('on', on); $('check').setAttribute('aria-expanded', on)
-  fitFrame()
+  fitFrame(); showMarks()
   if (!isPdf() || !pdf.pages.length) return
   // Thu trang PDF vừa phần còn lại, đóng bảng thì trả về cỡ cũ
   if (on) {
@@ -680,7 +683,22 @@ function togglePanel(on) {
   } else if (check.zoom) { zoomTo(check.zoom); check.zoom = 0 }
 }
 const openIssues = () => check.list.filter(i => !check.skip.has(i.key))
-function showCount() { const n = openIssues().length; $('checkCount').hidden = !n; $('checkCount').textContent = n }
+function showCount() { const n = openIssues().length; $('checkCount').hidden = !n; $('checkCount').textContent = n; showMarks() }
+// Tô vàng những chỗ có lỗi trong lúc bảng đang mở
+function showMarks() {
+  if (isPdf()) [...$('pdf').children].forEach((_, i) => markPage(i))
+  else if (doc) bke.agent({ cmd: 'marks', on: check.open, skip: [...check.skip] })
+}
+function markPage(i) {
+  const d = pageEl(i), k = scale(i)
+  if (!d) return
+  d.querySelectorAll('.mark').forEach(x => x.remove())
+  if (check.open) for (const x of openIssues()) if (x.page === i) for (const b of x.boxes || []) {
+    const m = el('div', { className: 'mark' })
+    m.style.cssText = `left:${b[0] * k - 3}px;top:${b[1] * k - 2}px;width:${(b[2] - b[0]) * k + 6}px;height:${(b[3] - b[1]) * k + 4}px`
+    d.append(m)
+  }
+}
 
 async function findIssues() {
   const run = ++check.run, list = []
@@ -716,6 +734,7 @@ async function runCheck() {
   if (isPdf()) await finishTyping()
   check.done = null
   $('panelSum').textContent = 'Đang khám...'
+  $('fixAll').hidden = true
   if (await findIssues()) drawIssues()
 }
 $('check').onclick = async () => { if (check.open) return togglePanel(false); cancelColor(); togglePanel(true); $('issues').replaceChildren(); await runCheck() }
@@ -739,6 +758,9 @@ function drawIssues() {
   })
   if (check.done) cards.unshift(check.done)
   $('issues').replaceChildren(...cards)
+  const n = list.filter(i => i.fix).length
+  $('fixAll').hidden = !n
+  $('fixAll').textContent = `Sửa toàn bộ (${n})`
 }
 async function goIssue(i, card) {
   document.querySelectorAll('.issue.on').forEach(x => x.classList.remove('on')); card?.classList.add('on')
@@ -753,6 +775,47 @@ async function showPdf(i, box) {
   const mark = el('div', { className: 'hit on' })
   mark.style.cssText = `left:${box[0] * k - 4}px;top:${box[1] * k - 4}px;width:${(box[2] - box[0]) * k + 8}px;height:${(box[3] - box[1]) * k + 8}px;pointer-events:none`
   d.append(mark); setTimeout(() => mark.remove(), 2500)
+}
+
+const undoSteps = n => (isPdf() ? pdfRun('undo', n) : agent({ cmd: 'undoMany', n }))
+const settle = () => new Promise(r => setTimeout(r, 900)) // trang HTML nạp lại sau khi đổi phần đầu file
+
+// Sửa hết một lượt, gom thành một lần giữ hoặc trả lại
+$('fixAll').onclick = async () => {
+  const skip = [...check.skip], has = t => openIssues().some(i => i.type === t && i.fix), all = [$('fixAll'), $('rescan')]
+  all.forEach(b => { b.disabled = true })
+  $('fixAll').textContent = 'Đang sửa...'
+  $('panelSum').textContent = 'Đang sửa toàn bộ, xin chờ một chút...'
+  let steps = 0, fixed = 0, extra = ''
+  try {
+    await new Promise(r => setTimeout(r, 30)) // cho chữ "Đang sửa" kịp hiện
+    if (isPdf()) { const r = await pdfRun('fixAll', skip); if (r) ({ steps, fixed } = r) } else {
+      const charset = has('bangma'), web = has('mang'), r = await agent({ cmd: 'fixAll', skip })
+      if (r) ({ steps, fixed } = r)
+      if (charset && (await agent({ cmd: 'charset' }))) { steps++; fixed++; await settle() }
+      if (web) {
+        $('panelSum').textContent = 'Đang tải và gom những thứ cần mạng vào file...'
+        const b = await ask(bke.bundle())
+        if (b) { steps++; fixed++; if (b.failed.length) extra = ` Còn ${b.failed.length} thứ không tải được nên vẫn cần mạng.`; await settle() }
+      }
+    }
+  } finally { all.forEach(b => { b.disabled = false }) }
+  if (await findIssues()) {
+    const left = openIssues().length
+    check.done = steps ? doneCard(`Đã sửa ${fixed} chỗ`, `${left ? `Còn ${left} chỗ bạn cần tự xem.` : 'Không còn lỗi nào.'}${extra} Hãy lướt lại tài liệu trước khi lưu.`, steps) : null
+    if (!steps) toast('Chưa tự sửa được chỗ nào. Hãy bấm vào từng mục để tự chỉnh.')
+    drawIssues(); $('issues').scrollTop = 0
+  }
+}
+function doneCard(title, text, steps, slow) {
+  const finish = async back => {
+    check.done = null
+    if (back) await undoSteps(steps)
+    if (back || slow) await settle()
+    await runCheck()
+  }
+  return el('div', { className: 'issue done' }, el('h3', { textContent: title }), el('p', { textContent: text }),
+    el('div', { className: 'acts' }, el('button', { className: 'main', textContent: 'Giữ lại', onclick: () => finish(false) }), el('button', { textContent: 'Trả lại như cũ', onclick: () => finish(true) })))
 }
 
 // Sửa xong cho người dùng xem kết quả rồi chọn giữ lại hoặc trả lại như cũ
@@ -781,15 +844,8 @@ async function fix(i, button) {
     toast(isPdf() ? 'Chưa tìm được chỗ trống phù hợp. Hãy bấm vào chữ và kéo ô xanh để tự dời.' : 'Chưa tự sửa được chỗ này. Hãy kéo ô xanh để dời, hoặc đổi cỡ chữ.')
     i.fix = false; drawIssues()
   }
-  const finish = async back => {
-    check.done = null
-    if (back) for (let k = 0; k < steps; k++) { if (isPdf()) await pdfRun('undo'); else await agent({ cmd: 'undo' }) }
-    if (i.type === 'mang' || i.type === 'bangma') await new Promise(r => setTimeout(r, 900))
-    await runCheck()
-  }
   check.list = check.list.filter(x => x !== i); showCount()
-  check.done = el('div', { className: 'issue done' }, el('h3', { textContent: 'Đã sửa: ' + name.toLowerCase() }), el('p', { textContent: extra || 'Xem lại trên trang. Bạn có ưng không?' }),
-    el('div', { className: 'acts' }, el('button', { className: 'main', textContent: 'Giữ lại', onclick: () => finish(false) }), el('button', { textContent: 'Trả lại như cũ', onclick: () => finish(true) })))
+  check.done = doneCard('Đã sửa: ' + name.toLowerCase(), extra || 'Xem lại trên trang. Bạn có ưng không?', steps, /^(mang|bangma)$/.test(i.type))
   drawIssues()
   $('issues').scrollTop = 0
 }
@@ -797,6 +853,8 @@ async function fix(i, button) {
 // ---- Bản mới ----
 function showUpdate(u) {
   $('update').hidden = u.state !== 'ready'
+  $('updating').hidden = u.state !== 'installing'
+  $('updatingTo').textContent = `Lên bản ${u.version}`
   $('update').textContent = 'Có bản mới, bấm để cập nhật'
   $('update').title = `Cài bản ${u.version}. App sẽ tự mở lại.`
 }
@@ -813,6 +871,7 @@ $('checkUpdate').onclick = async () => { toast('Đang kiểm tra...'); const r =
 const first = await bke.ready()
 $('version').firstElementChild.textContent = 'Phiên bản ' + first.version
 showUpdate(first.update)
+if (first.updated) toast(`Đã cập nhật xong. Bạn đang dùng bản ${first.version}.`)
 $('font').replaceChildren(...first.fonts.map(f => Object.assign(new Option(f, f), { style: `font-family:"${f}"` })))
 $('font').value = ''
 tools()

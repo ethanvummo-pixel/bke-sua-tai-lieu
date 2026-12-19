@@ -297,8 +297,7 @@ export class HtmlDoc {
       case 'undo': case 'redo': {
         const [from, to] = op.op === 'undo' ? [this.undoStack, this.redoStack] : [this.redoStack, this.undoStack]
         if (!from.length) return { patch: null, select: null, empty: true }
-        to.push(this.s)
-        this.s = from.pop()
+        for (let k = op.n || 1; k > 0 && from.length; k--) { to.push(this.s); this.s = from.pop() }
         return { patch: this.#patch(before, this.s), select: null }
       }
       default: throw new Error('Lệnh không hỗ trợ: ' + op.op)
@@ -385,7 +384,7 @@ export class HtmlDoc {
     }
     // Nhiều chỗ sửa rải rác: vá từng chỗ để không làm mất trạng thái của trang
     if (best && best.size > 1500 || best && A.get(best.id).tag === 'html') { const list = this.#fine(A, B, b); if (list) return { type: 'many', list } }
-    if (!best || ['html', 'head'].includes(A.get(best.id).tag)) return { type: 'reload' }
+    if (!best || ['html', 'head', 'body'].includes(A.get(best.id).tag)) return { type: 'reload' }
     return { type: 'inner', id: best.id, html: best.html }
   }
 }

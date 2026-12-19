@@ -2,7 +2,7 @@
 import fs from 'node:fs'
 import * as mupdf from 'mupdf'
 import { faceForPdf, pickFace, cleanName, pdfFamily } from './fonts.mjs'
-import { oldKind, recode, tidy, isSyllable } from './vietnamese.mjs'
+import { oldKind, recode, tidy } from './vietnamese.mjs'
 import { findDo, mul, inv, num, unitBox } from './pdf-content.mjs'
 
 const RGB = mupdf.ColorSpace.DeviceRGB
@@ -70,7 +70,7 @@ export class PdfDoc {
     const { texts, images } = this.items(i)
     return {
       rev: this.rev,
-      texts: texts.map((t, n) => ({ n, box: t.box, text: t.text, size: t.style.size, color: t.style.color, bold: t.style.bold, italic: t.style.italic, family: t.style.shown, align: t.align, multi: t.lines.length > 1, leading: t.leading, old: t.old })),
+      texts: texts.map((t, n) => ({ n, track: t.track, box: t.box, text: t.text, size: t.style.size, color: t.style.color, bold: t.style.bold, italic: t.style.italic, family: t.style.shown, align: t.align, multi: t.lines.length > 1, leading: t.leading, old: t.old })),
       images: images.map((m, n) => ({ n, box: m.box })),
     }
   }
@@ -81,7 +81,8 @@ export class PdfDoc {
   }
 
   #segments(page) {
-    const st = page.toStructuredText('preserve-whitespace')
+    // Chỉ lấy dấu cách có thật; chỗ thiếu thì tự thêm theo khoảng hở, vì chữ giãn rất dễ bị đoán nhầm
+    const st = page.toStructuredText('preserve-whitespace,inhibit-spaces')
     // Bộ duyệt ký tự cắt mất phần cao của biểu tượng, nên lấy mã ký tự đầy đủ từ JSON
     const full = JSON.parse(st.asJSON()).blocks.filter(b => b.type === 'text').flatMap(b => b.lines).map(l => [...l.text])
     const segs = []
@@ -97,29 +98,62 @@ export class PdfDoc {
         if (!flat) return
         const cps = full[ln]
         if (cps?.length === chars.length) chars.forEach((c, k) => { c.c = cps[k] })
-        let cur = []
-        const flush = () => {
+        let cur = [], skipped = false
+        const flush = end => {
           while (cur.length && /\s/.test(cur[0].c)) cur.shift()
           while (cur.length && /\s/.test(cur.at(-1).c)) cur.pop()
-          if (cur.length) segs.push({ block, ln, chars: cur })
+          if (cur.length) segs.push({ block, ln, chars: cur, from: !skipped && !segs.some(s => s.ln === ln), to: end === 'hết dòng' })
           cur = []
         }
         for (const c of chars) {
-          if (EMOJI.test(c.c) || /type ?3/i.test(c.name) || !c.name || c.size < 0.5) { flush(); continue }
+          if (EMOJI.test(c.c) || /type ?3/i.test(c.name) || !c.name || c.size < 0.5) { flush(); skipped = true; continue }
           const last = cur.findLast(x => !/\s/.test(x.c))
           if (last && !/\s/.test(c.c) && (c.x - last.r > 1.5 * c.size || Math.abs(c.y - last.y) > 0.6 * c.size)) flush()
           cur.push(c)
         }
-        flush()
+        flush('hết dòng')
       },
     })
     st.destroy()
+    this.#rejoin(segs)
     for (const s of segs) {
+      Object.assign(s, this.#spaced(s.chars))
       s.box = [s.chars[0].x, Math.min(...s.chars.map(c => c.top)), Math.max(...s.chars.map(c => c.r)), Math.max(...s.chars.map(c => c.bottom))]
       s.y = s.chars[0].y
       s.size = Math.max(...s.chars.map(c => c.size))
     }
     return segs
+  }
+
+  // Dòng giãn chữ rộng bị thư viện cắt thành nhiều mảnh ở mỗi khoảng hở giữa hai từ: nối lại, rồi đánh số dòng lại
+  #rejoin(segs) {
+    const inner = s => { const g = s.chars.slice(1).map((b, k) => (b.x - s.chars[k].r) / b.size).sort((a, b) => a - b); return g.length ? g[g.length >> 1] : 0 }
+    let line = -1
+    for (let k = 0, prev = null, old = null; k < segs.length; k++) {
+      const s = segs[k], a = prev?.chars.at(-1), b = s.chars[0], ln = s.ln
+      const level = a && Math.abs(a.y - b.y) < 0.1 * b.size && b.x > a.x
+      if (level && ln !== old && prev.to && s.from && Math.abs(a.size - b.size) < 0.1) {
+        const t = Math.max(inner(prev), inner(s)), gap = (b.x - a.r) / b.size
+        if (t > 0.1 && gap <= 2 * t + 0.45) { prev.chars.push(...s.chars); prev.to = s.to; old = ln; segs.splice(k--, 1); continue }
+      }
+      if (!level || (ln !== old && s.block !== prev?.block)) line++
+      old = ln; s.ln = line; prev = s
+    }
+  }
+
+  // Độ giãn chữ của một dòng, và dòng đó sau khi thêm dấu cách ở những khoảng hở giữa hai từ
+  #spaced(chars) {
+    const gap = (a, b) => (b.x - a.r) / a.size, blank = c => /\s/.test(c.c)
+    // Chỉ đo giữa hai chữ kề nhau, không đo qua dấu cách có thật
+    const gaps = chars.slice(1).flatMap((b, k) => (blank(b) || blank(chars[k]) ? [] : [gap(chars[k], b)])).sort((a, b) => a - b)
+    const track = gaps.length >= 4 ? gaps[gaps.length >> 1] : Math.min(0.12, gaps[0] ?? 0)
+    const out = []
+    chars.forEach((c, k) => {
+      const a = chars[k - 1]
+      if (a && !/\s/.test(a.c) && !/\s/.test(c.c) && gap(a, c) > Math.max(0, track) + 0.15) out.push({ ...a, c: ' ', x: a.r, r: c.x })
+      out.push(c)
+    })
+    return { chars: out, track: gaps.length >= 4 && Math.abs(track) > 0.03 ? track : 0 }
   }
 
   // Ghép các dòng liền nhau của cùng một đoạn để sửa một lượt như trong Word
@@ -151,7 +185,7 @@ export class PdfDoc {
         lines, chars, box, text: chars.map(c => c.c).join(''), align: centered ? 'center' : 'left',
         leading: lines.length > 1 ? (lines.at(-1).y - lines[0].y) / (lines.length - 1) : main.size * 1.35,
         style: { size: main.size, color: main.color, bold: main.bold, italic: main.italic, shown: face?.family || cleanName(main.name) },
-        old: oldKind(main.name), font: main.name,
+        old: oldKind(main.name), font: main.name, track: lines.every(l => Math.abs(l.track - lines[0].track) < 0.05) ? lines[0].track : 0,
       }
     })
   }
@@ -215,18 +249,20 @@ export class PdfDoc {
     try { this[method](...args) } finally { this.replaying = false }
   }
 
-  undo() {
+  undo(n = 1) {
     if (!this.depth) return { empty: true }
-    if (this.depth > this.floor) { this.doc.undo(); this.depth--; this.redoable++ } else {
+    n = Math.min(n, this.depth)
+    if (this.depth - n >= this.floor) for (let k = 0; k < n; k++) { this.doc.undo(); this.depth--; this.redoable++ }
+    else {
       // Lùi qua một lần lưu: dựng lại từ file lúc mở và chạy lại các bước còn giữ
-      const keep = this.depth - 1, old = this.doc
+      const keep = this.depth - n, old = this.doc
       this.doc = mupdf.Document.openDocument(this.base, 'application/pdf')
       this.doc.enableJournal()
       old.destroy()
       this.depth = 0; this.floor = 0; this.redoable = 0; this.refs.clear(); this.#reset()
       for (const x of this.log.slice(0, keep)) this.#replay(x)
     }
-    this.ahead++; this.refs.clear(); this.#reset()
+    this.ahead += n; this.refs.clear(); this.#reset()
     return { rev: this.rev }
   }
   redo() {
@@ -306,14 +342,14 @@ export class PdfDoc {
       if (l.length) { const s = Math.max(...l.map(c => c.st.size)), b = [cx, by - s * 0.9, cx + w, by + s * 0.25]; box = box ? union(box, b) : b }
       for (let i = 0; i < l.length;) {
         const a = l[i]; let j = i, run = '', rw = 0
-        while (j < l.length && l[j].e === a.e && l[j].st.size === a.st.size && l[j].st.color === a.st.color) { run += l[j].gid.toString(16).padStart(4, '0'); rw += l[j].w; j++ }
+        while (j < l.length && l[j].e === a.e && l[j].st.size === a.st.size && l[j].st.color === a.st.color && l[j].st.track === a.st.track) { run += l[j].gid.toString(16).padStart(4, '0'); rw += l[j].w; j++ }
         if (!names.has(a.e)) {
           if (!this.refs.has(a.e.key)) this.refs.set(a.e.key, this.doc.addFont(a.e.font))
           names.set(a.e, this.#resource(page.getObject(), 'Font', 'BKE', this.refs.get(a.e.key)))
           this.touchedFonts = true
         }
         const m = mul([1, 0, 0, -1, cx, by], back)
-        out += `BT /${names.get(a.e)} ${num(a.st.size)} Tf ${unhex(a.st.color).map(num).join(' ')} rg ${m.map(num).join(' ')} Tm <${run}> Tj ET\n`
+        out += `BT /${names.get(a.e)} ${num(a.st.size)} Tf ${unhex(a.st.color).map(num).join(' ')} rg ${num((a.st.track || 0) * a.st.size)} Tc ${m.map(num).join(' ')} Tm <${run}> Tj ET\n`
         cx += rw; i = j
       }
     })
@@ -326,19 +362,19 @@ export class PdfDoc {
     for (const { c, st } of list) {
       if (c === '\n') { out.push({ c }); continue }
       const ch = /[\t\u00a0\r]/.test(c) ? ' ' : c, g = this.#glyph(ch, st)
-      if (g) out.push({ c: ch, st, ...g })
+      if (g) out.push({ c: ch, st, ...g, w: g.w + (st.track || 0) * st.size })
     }
     return out
   }
 
   // Phần chữ giữ nguyên thì giữ kiểu cũ; phần gõ thêm theo kiểu của chữ bên cạnh
-  #restyle(old, text, style) {
+  #restyle(old, text, style, track = 0) {
     const now = [...text], a = old.map(c => c.c)
     let p = 0; while (p < a.length && p < now.length && a[p] === now[p]) p++
     let q = 0; while (q < Math.min(a.length, now.length) - p && a[a.length - 1 - q] === now[now.length - 1 - q]) q++
     return now.map((c, i) => {
       const o = i < p ? old[i] : i >= now.length - q ? old[old.length - (now.length - i)] : old[Math.max(0, Math.min(p, old.length) - 1)]
-      const st = { name: o.name, size: o.size, color: o.color, bold: o.bold, italic: o.italic }
+      const st = { track, name: o.name, size: o.size, color: o.color, bold: o.bold, italic: o.italic }
       if (style.size) st.size = style.size
       if (style.color) st.color = style.color
       if (style.family || style.bold !== undefined || style.italic !== undefined) {
@@ -485,16 +521,16 @@ export class PdfDoc {
   check(i) {
     const { texts, images } = this.items(i), { w, h } = this.#size(i), lines = this.#lineBoxes(i), out = [], seen = new Set()
     const pics = images.map(m => m.box).filter(b => (b[2] - b[0]) * (b[3] - b[1]) > 400 && (b[2] - b[0]) * (b[3] - b[1]) < w * h * 0.85)
-    const push = (type, n, o) => { const key = `${i}:${type}:${n}`; if (!seen.has(key)) { seen.add(key); out.push({ key, page: i, type, n, box: texts[n]?.box, ...o }) } }
+    const push = (type, n, o) => { const key = `${i}:${type}:${n}`; if (!seen.has(key)) { seen.add(key); out.push({ key, page: i, type, n, box: texts[n]?.box, boxes: [texts[n]?.box].filter(Boolean), ...o }) } }
     for (const c of this.#clash(lines, pics)) push(c.type, c.n, { text: c.text, over: c.over, fix: true })
     for (const l of lines) if (l.box[2] > w + 3 || l.box[0] < -3 || l.box[3] > h + 3 || l.box[1] < -3) push('ngoai', l.n, { text: l.text, fix: true })
     const old = texts.map((t, n) => [t, n]).filter(([t]) => t.old)
-    if (old.length) push('cu', old[0][1], { text: recode(old[0][0].text, old[0][0].old, old[0][0].font), count: old.length, fix: true })
+    if (old.length) push('cu', old[0][1], { text: recode(old[0][0].text, old[0][0].old, old[0][0].font), count: old.length, boxes: old.map(([t]) => t.box), fix: true })
     texts.forEach((t, n) => { if (/\ufffd/.test(t.text)) push('mat', n, { text: t.text }) })
     const sick = texts.map((t, n) => ({ n, ...this.#uneven(t) })).filter(x => x.type)
     for (const type of ['tachdau', 'tachchu', 'gian', 'lech']) {
       const l = sick.filter(x => x.type === type)
-      if (l.length) push(type, l[0].n, { text: texts[l[0].n].text, after: l[0].after, count: l.length, fix: true })
+      if (l.length) push(type, l[0].n, { text: texts[l[0].n].text, after: l[0].after, count: l.length, boxes: l.map(x => texts[x.n].box), fix: true })
     }
     return out
   }
@@ -513,21 +549,12 @@ export class PdfDoc {
         if (l.chars[l.chars.indexOf(a) + 1] === b && (pdfFamily(a.name) !== pdfFamily(b.name) || Math.abs(a.size / b.size - 1) > 0.05)) mixed++
       })
     }
-    // Chữ giãn rộng: thư viện tự chèn dấu cách vào giữa chữ, nên phải dựng lại từ theo khoảng hở thật
-    const upper = t.text === t.text.toUpperCase(), mid = [...gaps].sort((a, b) => a - b)[gaps.length >> 1]
-    if (gaps.length >= 6 && mid > (upper ? 0.4 : 0.11)) {
-      const words = t.lines.map(l => {
-        let s = ''
-        const c = l.chars.filter(x => !/\s/.test(x.c))
-        c.forEach((a, k) => { const b = c[k + 1]; s += a.c; if (b && (b.x - a.r) / a.size > mid + 0.14) s += ' ' })
-        return s
-      }).join(' '), list = words.split(/\s+/), real = list.filter(w => isSyllable(w.replace(/[^\p{L}]/gu, ''))).length
-      // Các ký hiệu đứng riêng như "A B C D" cũng cách đều, nên phải ghép ra được từ thật
-      if (list.length < t.text.split(/\s+/).length * 0.8 || mid < 0.2) if (real >= list.length * 0.5) return { type: 'gian', after: tidy(words).text }
-    }
     const r = tidy(t.text)
     if (r.kinds.length) return { type: r.kinds[0], after: r.text }
-    return mixed ? { type: 'lech' } : {}
+    if (mixed) return { type: 'lech' }
+    // Chữ hoa giãn rộng là cách trình bày tiêu đề, chỉ báo khi quá mức
+    const upper = t.text === t.text.toUpperCase()
+    return gaps.length >= 6 && t.track > (upper ? 0.5 : 0.13) ? { type: 'gian' } : {}
   }
 
   // Font không nằm trong file: máy khác mở ra sẽ thấy font khác
@@ -580,6 +607,22 @@ export class PdfDoc {
     })
   }
 
+  // Sửa mọi lỗi sửa được, trừ những mục người dùng đã bỏ qua
+  fixAll(skip = []) {
+    const start = this.depth, no = new Set(skip)
+    let fixed = 0
+    for (let i = 0; i < this.count; i++) {
+      const tried = new Set()
+      for (;;) {
+        const x = this.check(i).find(c => c.fix && !no.has(c.key) && !tried.has(c.key))
+        if (!x) break
+        tried.add(x.key)
+        if (this.fixIssue(x).steps) fixed += x.count || 1
+      }
+    }
+    return { steps: this.depth - start, fixed, rev: this.rev }
+  }
+
   // Sửa một lỗi; trả về số bước để giao diện có thể trả lại như cũ
   fixIssue({ page: i, type, n }) {
     const start = this.depth
@@ -598,7 +641,7 @@ export class PdfDoc {
         // Cả đoạn dùng một cỡ và một font đủ dấu tiếng Việt
         const face = faceForPdf(t.font), style = { size: t.style.size, bold: t.style.bold, italic: t.style.italic, family: face?.viet ? face.family : 'Segoe UI' }
         if (!face) lost.add(cleanName(t.font))
-        this.editText(i, k, { text: u.after || t.text, style })
+        this.editText(i, k, { text: u.after || t.text, style: type === 'gian' ? { ...style, track: 0 } : style })
       }
       return { steps: this.depth - start, rev: this.rev, missing: [...lost] }
     }
@@ -621,7 +664,7 @@ export class PdfDoc {
       this.#erase(page, t)
       text = text.replace(/\r/g, '')
       if (!text.trim()) return { removed: true }
-      const chars = this.#measure(this.#restyle(t.chars, text, style))
+      const chars = this.#measure(this.#restyle(t.chars, text, style, style.track ?? t.track))
       const how = align || t.align
       const m = [t.box[0] + dx, t.box[1] + dy, t.box[2] + dx, t.box[3] + dy] // khung ở chỗ mới
       let x = m[0], w = m[2] - m[0]
@@ -740,7 +783,7 @@ export class PdfDoc {
         const multi = t.lines.length > 1, w = t.box[2] - t.box[0], lead = multi ? t.leading : t.style.size * 1.35
         // Đường chân chữ nằm khoảng 0.35 cỡ chữ phía dưới giữa dòng
         const top = t.lines[0].y - lead / 2 - t.style.size * 0.33
-        h += `<p style="left:${f(t.box[0])}pt;top:${f(top)}pt;line-height:${f(lead)}pt;${multi ? `width:${f(w + 3)}pt;text-align:${t.align}` : 'white-space:pre'}">${inner}</p>\n`
+        h += `<p style="left:${f(t.box[0])}pt;top:${f(top)}pt;line-height:${f(lead)}pt;${multi ? `width:${f(w + 3)}pt;text-align:${t.align}` : 'white-space:pre'}${t.track ? `;letter-spacing:${f(t.track)}em` : ''}">${inner}</p>\n`
       }
       out.push(h + '</section>')
       pix.destroy(); p.destroy()

@@ -93,9 +93,9 @@ function joinParts(p, sure) {
       if (!(sure || MARKED.test(w)) || !isSyllable(w) || (w !== w.toUpperCase() && /\p{Lu}/u.test(w.slice(1)))) continue
       const odd = part.filter(x => !isSyllable(x)), tail = part.at(-1)
       // Chắc chắn: có mẩu không thể tự đứng thành từ, như "ng", "nă", "iệ"
-      if (odd.some(x => x.length > 1) || (odd.length && (k > 2 || odd.some(x => x !== tail)))) { strong++; n = k; break }
-      // Chưa chắc: mẩu cuối chỉ một chữ cái, có thể là ký hiệu như "hằng số t", "thứ i"
-      if (k === 2 && MARKED.test(w) && /^[cmnptouiy]$/i.test(tail)) { weak++; n = k; break }
+      if (odd.some(x => x.length > 1) || (odd.length && k > 2)) { strong++; n = k; break }
+      // Chưa chắc: chỉ một chữ cái đứng riêng, có thể là ký hiệu như "hằng số t", "thứ i", "phương án B ở"
+      if (k === 2 && (sure || MARKED.test(w)) && (/^[cmnptouiy]$/i.test(tail) || (odd.length && part[0].length === 1))) { weak++; n = k; break }
     }
     out.push(p.slice(i, i + n).join('')); i += n
   }

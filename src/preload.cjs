@@ -51,7 +51,7 @@ function startAgent() {
   const mk = o => {
     const d = document.createElement('div')
     css(d, { position: 'fixed', display: 'none', 'box-sizing': 'border-box', 'pointer-events': 'none', ...o })
-    root.append(d)
+    if (/rgba\(255,212/.test(o.background)) root.prepend(d); else root.append(d)
     return d
   }
   const hoverBox = mk({ border: '1px dashed #1b7fd1' }), selBox = mk({ border: '2px solid #1b7fd1' })
@@ -84,8 +84,28 @@ function startAgent() {
     css(box, { display: r.width || r.height ? 'block' : 'none', left: r.left - pad + 'px', top: r.top - pad + 'px', width: r.width + pad * 2 + 'px', height: r.height + pad * 2 + 'px' })
     return r
   }
+  const pool = [], span = document.createRange()
+  let painted = 0
+  function paintMarks() {
+    let n = 0
+    if (mode === 'edit') for (const m of marks) {
+      if (n >= 400) break
+      const el = m.el.isConnected ? m.el : m.id && byId(m.id)
+      if (!el) continue
+      // Ôm sát chữ thay vì phủ cả bề ngang của khối
+      span.selectNodeContents(el)
+      const t = span.getBoundingClientRect(), r = t.width && t.height ? t : el.getBoundingClientRect()
+      if (r.bottom < 0 || r.top > innerHeight || r.right < 0 || r.left > innerWidth || !r.width || !r.height) continue
+      const box = pool[n] || (pool[n] = mk({ background: 'rgba(255,212,0,.42)', outline: '2px solid #e0a800' }))
+      n++
+      put(box, { isConnected: true, getBoundingClientRect: () => r }, 2)
+    }
+    for (let k = n; k < painted; k++) css(pool[k], { display: 'none' })
+    painted = n
+  }
   let drawn = false
   const draw = () => {
+    if (marks.length || painted) { if (!host.isConnected) document.documentElement?.append(host); paintMarks() }
     if (mode === 'edit' && (sel || hover || drawn)) {
       if (!host.isConnected) document.documentElement?.append(host)
       put(hoverBox, hover !== sel?.el ? hover : null, 1)
@@ -305,7 +325,11 @@ function startAgent() {
   const join = l => l.reduce((a, b) => [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[2], b[2]), Math.max(a[3], b[3])])
   const VIET = /[ăâđêôơưĂÂĐÊÔƠƯ\u1ea0-\u1ef9]/
   const brief = s => { s = s.replace(/\s+/g, ' ').trim(); return s.length > 60 ? s.slice(0, 57) + '...' : s }
-  let found = new Map()
+  let found = new Map(), marks = []
+  // Tô vàng mọi chỗ có lỗi khi bảng Khám lỗi đang mở
+  function setMarks(on, skip = []) {
+    marks = !on ? [] : [...found.values()].filter(i => !skip.includes(i.key)).flatMap(i => i.els.map(el => ({ el, id: idOf(el) })))
+  }
 
   // Mọi phần tử có chữ đang hiện, kèm khung của từng dòng
   function texts() {
@@ -470,24 +494,24 @@ function startAgent() {
     endTrial()
     await Promise.race([document.fonts.ready, new Promise(r => setTimeout(r, 3000))])
     const T = texts(), P = pictures(), list = []
-    const add = (type, el, o) => { const id = el && idOf(el); list.push({ key: type + ':' + (o.name || id || list.length), type, el, id, ...o }) }
+    const add = (type, el, o) => { const id = el && idOf(el); list.push({ key: type + ':' + (o.name || id || list.length), type, el, id, els: el ? [el] : [], ...o }) }
     const fixable = x => idOf(x.el) && x.el.nodeName !== 'TEXT' && !x.el.closest('svg')
 
     for (const i of layoutIssues(T)) add(i.type, i.el, { text: i.text, over: i.over, frame: i.frame && idOf(i.frame), fix: !!idOf(i.el) && !i.el.closest('svg') && 'bo-cuc' })
     for (const im of document.images) if (im.getAttribute('src') !== null && im.complete && !im.naturalWidth && im.checkVisibility()) add('hinhmat', im, { text: im.alt ? brief(im.alt) : '', fix: false })
 
     const bad = T.filter(x => badUtf8.test(x.text) && fixable(x))
-    if (bad.length) add('mahoa', bad[0].el, { name: 'utf8', count: bad.length, text: brief(bad[0].text), fix: 'chu', items: bad.map(x => ({ id: idOf(x.el), how: 'utf8' })) })
+    if (bad.length) add('mahoa', bad[0].el, { name: 'utf8', els: bad.map(x => x.el), count: bad.length, text: brief(bad[0].text), fix: 'chu', items: bad.map(x => ({ id: idOf(x.el), how: 'utf8' })) })
     const lost = T.filter(x => /\ufffd/.test(x.text))
-    if (lost.length) add('mat', lost[0].el, { text: brief(lost[0].text), count: lost.length, fix: false })
+    if (lost.length) add('mat', lost[0].el, { els: lost.map(x => x.el), text: brief(lost[0].text), count: lost.length, fix: false })
 
     // Chữ tiếng Việt bị tách: dấu rời khỏi chữ, hoặc có dấu cách chen giữa từ
     const fixed = await call('html:tidy', T.map(x => x.text))
     for (const kind of ['tachdau', 'tachchu']) {
       const hit = T.map((x, k) => [x, fixed[k]]).filter(([x, r]) => r?.kinds.includes(kind) && (kind === 'tachdau' || !r.kinds.includes('tachdau')))
-      if (hit.length) add(kind, hit[0][0].el, { name: 'viet', count: hit.length, text: brief(hit[0][0].text), after: brief(hit[0][1].text), fix: hit.some(([x]) => fixable(x)) && 'chu', items: hit.filter(([x]) => fixable(x)).map(([x]) => ({ id: idOf(x.el), how: 'viet' })) })
+      if (hit.length) add(kind, hit[0][0].el, { name: 'viet', els: hit.map(([x]) => x.el), count: hit.length, text: brief(hit[0][0].text), after: brief(hit[0][1].text), fix: hit.some(([x]) => fixable(x)) && 'chu', items: hit.filter(([x]) => fixable(x)).map(([x]) => ({ id: idOf(x.el), how: 'viet' })) })
     }
-    for (const [type, l] of Object.entries(uneven(T, fixable))) if (l.length) add(type, l[0].el, { name: 'deu', count: l.length, text: brief(l[0].text), fix: 'kieu', items: l.flatMap(i => i.items) })
+    for (const [type, l] of Object.entries(uneven(T, fixable))) if (l.length) add(type, l[0].el, { name: 'deu', els: l.map(i => i.el), count: l.length, text: brief(l[0].text), fix: 'kieu', items: l.flatMap(i => i.items) })
 
     const groups = new Map()
     for (const x of T) {
@@ -499,13 +523,13 @@ function startAgent() {
     }
     for (const [f, g] of groups) {
       const old = oldFont(f), ok = g.list.filter(fixable), to = /serif/i.test(g.css) && !/sans-serif/i.test(g.css) || /time|book/i.test(f) ? "'Times New Roman',serif" : "'Segoe UI',Arial,sans-serif"
-      if (old && g.list.some(x => /[\u0080-\u00ff]/.test(x.text))) { add('cu', g.list[0].el, { name: f, count: g.list.length, text: brief(g.list[0].text), fix: ok.length > 0 && 'chu', items: ok.map(x => ({ id: idOf(x.el), how: old, font: f, style: { 'font-family': to } })) }); continue }
+      if (old && g.list.some(x => /[\u0080-\u00ff]/.test(x.text))) { add('cu', g.list[0].el, { name: f, els: g.list.map(x => x.el), count: g.list.length, text: brief(g.list[0].text), fix: ok.length > 0 && 'chu', items: ok.map(x => ({ id: idOf(x.el), how: old, font: f, style: { 'font-family': to } })) }); continue }
       const has = hasFont(f), miss = has && g.chars.size && lacks(f, g.chars)
       if (has && !miss) continue
       // Chỉ đặt font ở phần tử ngoài cùng dùng font này, phần trong tự theo
       const tops = new Set()
       for (const x of ok) { let t = x.el; for (let p = t.parentElement; p && p !== document.documentElement && families(getComputedStyle(p))[0] === f; p = p.parentElement) if (idOf(p)) t = p; tops.add(idOf(t)) }
-      add(miss ? 'thieudau' : 'khongfont', g.list[0].el, { name: f, count: g.list.length, text: brief(g.list[0].text), fix: tops.size > 0 && 'kieu', items: [...tops].map(id => ({ id, style: { 'font-family': to } })) })
+      add(miss ? 'thieudau' : 'khongfont', g.list[0].el, { name: f, els: g.list.map(x => x.el), count: g.list.length, text: brief(g.list[0].text), fix: tops.size > 0 && 'kieu', items: [...tops].map(id => ({ id, style: { 'font-family': to } })) })
     }
 
     for (const x of T) {
@@ -514,7 +538,7 @@ function startAgent() {
     }
     found = new Map(list.map(i => [i.key, i]))
     const hidden = [...document.querySelectorAll('[role=tabpanel],[class*=tab-],[id*=tab-],section,details:not([open])')].some(e => (e.nodeName === 'DETAILS' || !e.checkVisibility()) && e.textContent.trim().length > 40)
-    return { list: list.map(({ el, items, ...i }) => ({ ...i, fix: !!i.fix })), hidden }
+    return { list: list.map(({ el, els, items, ...i }) => ({ ...i, fix: !!i.fix })), hidden }
   }
 
   function goTo(key) {
@@ -524,6 +548,20 @@ function startAgent() {
     const t = target(el)
     select(el, t.el === el ? t.kind : 'box')
     return true
+  }
+
+  // Sửa mọi lỗi sửa được: chữ và font trước, bố cục sau vì sửa chữ làm bố cục thay đổi
+  async function fixAll(skip = []) {
+    const first = ['mahoa', 'cu', 'tachdau', 'tachchu', 'thieudau', 'khongfont', 'gian', 'dinh', 'lech'], rank = i => (first.indexOf(i.type) + 1 || 99), tried = new Set(skip)
+    let steps = 0, fixed = 0
+    while (steps < 250) {
+      const { list } = await scan(), i = list.filter(x => x.fix && !tried.has(x.key)).sort((a, b) => rank(a) - rank(b))[0]
+      if (!i) break
+      tried.add(i.key)
+      if ((await fixIssue(i.key)).ok) { steps++; fixed += i.count || 1 }
+    }
+    select(null)
+    return { steps, fixed }
   }
 
   // Thử lần lượt vài cách, chỉ nhận cách làm hết lỗi này mà không sinh lỗi khác
@@ -570,6 +608,8 @@ function startAgent() {
     scan: async () => { await commit(); return { ...await scan(), facts: await call('html:facts') } },
     goto: async m => { await commit(); return { ok: goTo(m.key) } },
     fix: m => fixIssue(m.key),
+    fixAll: async m => { await commit(); return fixAll(m.skip) },
+    marks: m => setMarks(m.on, m.skip),
     charset: async () => { await commit(); await op({ op: 'charset' }) },
     patch: m => { if (m.patch && !patchPage(m.patch)) setTimeout(() => location.reload(), 0) },
     commit,
@@ -611,6 +651,9 @@ function startAgent() {
       if (edit && edit.el.innerHTML !== edit.html && document.queryCommandEnabled('undo')) { edit.el.focus({ preventScroll: true }); document.execCommand('undo'); return }
       await commit(); await op({ op: 'undo' })
     },
+    undoMany: async m => {
+      await commit(); await op({ op: 'undo', n: m.n })
+    },
     redo: async () => {
       if (edit && document.queryCommandEnabled('redo')) { document.execCommand('redo'); return }
       await commit(); await op({ op: 'redo' })
@@ -619,7 +662,7 @@ function startAgent() {
   }
   ipcRenderer.on('agent', (_e, { n, msg }) => {
     const reply = res => ipcRenderer.send('agent:reply', { n, res })
-    queue = queue.then(() => cmds[msg.cmd](msg)).then(r => reply(['snapshot', 'colors', 'scan', 'goto', 'fix'].includes(msg.cmd) ? r : { ok: true }), e => reply({ error: e.message }))
+    queue = queue.then(() => cmds[msg.cmd](msg)).then(r => reply(['snapshot', 'colors', 'scan', 'goto', 'fix', 'fixAll'].includes(msg.cmd) ? r : { ok: true }), e => reply({ error: e.message }))
   })
 
   // ---- Chuột ----

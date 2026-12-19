@@ -92,7 +92,7 @@
   <header><h2>Khám lỗi</h2><button id="panelClose" class="ico" title="Đóng" aria-label="Đóng">×</button></header>
   <p id="panelSum" role="status"></p>
   <div id="issues"></div>
-  <footer><button id="rescan">Khám lại</button></footer>
+  <footer><button id="fixAll" class="main">Sửa toàn bộ</button><button id="rescan">Khám lại</button></footer>
 </aside>
 </div>
 
@@ -108,6 +108,15 @@
   <div class="foot"><span id="palNow"></span><button id="colorNone">Bỏ nền</button><div class="gap"></div><button id="colorCancel">Hủy</button><button id="colorOk" class="main">Chọn</button></div>
 </div>
 <div id="svgEdit" hidden><label for="svgText">Chữ trong sơ đồ</label><input id="svgText"><button id="svgOk" class="main">Xong</button></div>
+<div id="updating" role="alert" hidden>
+  <div class="box">
+    <svg class="turn" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.6-5.9M20 3v4.5h-4.5"/></svg>
+    <h1>Đang cập nhật</h1>
+    <p id="updatingTo"></p>
+    <div class="run" aria-hidden="true"><i></i></div>
+    <p>App sẽ đóng trong giây lát rồi tự mở lại. Bạn không cần bấm gì.</p>
+  </div>
+</div>
 <div id="toast" role="status" aria-live="polite"></div>
 <script src="app.js" type="module"></script>
 </body>
