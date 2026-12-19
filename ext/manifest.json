@@ -1,0 +1,19 @@
+{
+  "manifest_version": 3,
+  "name": "BKE Sửa Tài Liệu",
+  "short_name": "BKE Sửa",
+  "description": "Sửa file HTML và PDF dễ như Word, ngay trên trình duyệt. File nằm trên máy của bạn, không tải lên mạng.",
+  "version": "0.0.0",
+  "minimum_chrome_version": "122",
+  "icons": { "16": "icon16.png", "48": "icon48.png", "128": "icon128.png" },
+  "action": { "default_title": "Mở BKE Sửa Tài Liệu" },
+  "background": { "service_worker": "nen.js" },
+  "permissions": ["activeTab", "unlimitedStorage"],
+  "host_permissions": ["file:///*"],
+  "optional_host_permissions": ["https://*/*", "http://*/*"],
+  "sandbox": { "pages": ["trang.html"] },
+  "content_security_policy": {
+    "extension_pages": "script-src 'self' 'wasm-unsafe-eval'; object-src 'self'",
+    "sandbox": "sandbox allow-scripts allow-forms allow-modals; default-src * data: blob: 'unsafe-inline' 'unsafe-eval'; script-src * data: blob: 'unsafe-inline' 'unsafe-eval'"
+  }
+}

@@ -97,7 +97,7 @@ function show(r) {
   $('svgEdit').hidden = true
   $('empty').hidden = true
   $('frame').hidden = r.kind !== 'html'; $('pdf').hidden = r.kind !== 'pdf'
-  if (r.kind === 'html') $('frame').src = r.url + '?t=' + Date.now()
+  if (r.kind === 'html') { if (bke.frame) bke.frame($('frame')); else $('frame').src = r.url + '?t=' + Date.now() }
   else {
     $('frame').src = 'about:blank'
     openPdf(r.info)
@@ -112,7 +112,7 @@ async function save() {
   if (isPdf()) await finishTyping()
   else if (!$('svgEdit').hidden) await svgDone()
   const r = await ask(bke.save())
-  if (r?.ok) toast(r.first ? `Đã lưu. Bản gốc được giữ ở file "${r.original}".` : 'Đã lưu.')
+  if (r?.ok) toast(r.note || r.first &&  `Đã lưu. Bản gốc được giữ ở file "${r.original}".` || 'Đã lưu.')
 }
 $('open').onclick = $('openBig').onclick = () => open()
 $('save').onclick = save
@@ -122,7 +122,7 @@ for (const b of document.querySelectorAll('[data-export]')) b.onclick = async ()
   if (isPdf()) await finishTyping()
   toast('Đang xuất file...')
   const r = await ask(bke.exportAs(b.dataset.export, b.dataset.paper))
-  if (r) toast(`Đã xuất "${r.name}".`, { label: 'Mở xem', run: () => bke.openOutside(r.file) })
+  if (r) toast(`Đã xuất "${r.name}".`, r.file && { label: 'Mở xem', run: () => bke.openOutside(r.file) })
   else if (r === null) $('toast').classList.remove('show')
 }
 for (const b of document.querySelectorAll('[data-menu]')) b.onclick = e => {

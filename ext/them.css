@@ -1,0 +1,9 @@
+
+/* Riêng cho tiện ích trình duyệt */
+.hoi{width:min(460px,92vw);padding:22px 24px;border:0;border-radius:12px;box-shadow:0 20px 60px #0006;color:var(--ink)}
+.hoi::backdrop{background:#20302e99}
+.hoi h2{margin:0 0 8px;font-size:20px;color:var(--teal)}
+.hoi p{margin:0 0 20px;font-size:16px;overflow-wrap:anywhere}
+.hoi div{display:flex;flex-wrap:wrap;gap:8px}
+.hoi button{height:42px;padding:0 18px}
+.in{position:fixed;left:0;top:0;height:900px;border:0;opacity:0;pointer-events:none;z-index:-1}

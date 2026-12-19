@@ -1,4 +1,5 @@
 node_modules/
 dist/
+dist-ext/
 # Bài thử dùng tài liệu nội bộ, chỉ giữ trên máy
 test/
