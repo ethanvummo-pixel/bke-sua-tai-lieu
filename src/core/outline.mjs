@@ -37,23 +37,28 @@ export function outline(src) {
 const words = b => b.slots.map(s => clean(s.value))
 export const label = b => { const t = words(b).join(' '); return t.length > 90 ? t.slice(0, 87).trimEnd() + '...' : t }
 
+// Bỏ chỗ trùng và chỗ nằm gọn trong chỗ khác đã chọn, xếp theo thứ tự trong tài liệu
+export function tidyPicks(map, ids) {
+  const list = [...new Set(ids)].map(id => map.get(id)).filter(Boolean)
+  return list.filter(b => !list.some(x => x !== b && x.from <= b.from && x.to >= b.to)).sort((a, b) => a.from - b.from).map(b => b.id)
+}
+
 export function describe(map, pick, limit = LIMIT) {
-  const shown = b => !b.only || b.id === pick
+  const picks = [].concat(pick), chosen = new Set(picks)
+  const shown = b => !b.only || chosen.has(b.id)
   const depth = b => { let d = 0; for (let p = map.get(b.parent); p; p = map.get(p.parent)) d += shown(p); return d }
-  const list = [...map.values()].filter(shown), at = list.findIndex(b => b.id === pick)
-  const lines = list.map(b => `${'  '.repeat(depth(b))}[${b.id}]${pick === b.id ? ' <<< VÙNG ĐANG CHỌN' : ''} ${b.tag} ${b.block ? JSON.stringify(words(b)) : `(khung, tổng ${b.slots.length} ô)`}`)
+  const list = [...map.values()].filter(shown)
+  const lines = list.map(b => `${'  '.repeat(depth(b))}[${b.id}]${chosen.has(b.id) ? ' <<< VÙNG ĐANG CHỌN' : ''} ${b.tag} ${b.block ? JSON.stringify(words(b)) : `(khung, tổng ${b.slots.length} ô)`}`)
   // Vùng đang chọn luôn được gửi đủ; tài liệu quá dài thì chỉ kèm phần ở gần
-  let a = at, z = at
-  while (z < lines.length - 1 && list[z + 1].from < list[at].to) z++
-  let size = lines.slice(a, z + 1).join('\n').length
-  if (size > limit) throw new Error('Phần đang chọn quá dài. Hãy chọn một đoạn ngắn hơn.')
-  for (let up = true, down = true; up || down;) {
-    up &&= a > 0 && size + lines[a - 1].length < limit
-    if (up) size += lines[--a].length + 1
-    down &&= z < lines.length - 1 && size + lines[z + 1].length < limit
-    if (down) size += lines[++z].length + 1
+  const zones = picks.map(id => map.get(id)), near = list.map((b, k) => ({ k, gap: Math.min(...zones.map(z => (b.from >= z.from && b.to <= z.to ? 0 : b.from >= z.to ? b.from - z.to + 1 : Math.abs(z.from - b.from) + 1))) })).sort((a, b) => a.gap - b.gap || a.k - b.k)
+  const keep = new Set()
+  let size = 0
+  for (const { k, gap } of near) {
+    size += lines[k].length + 1
+    if (size > limit) { if (!gap) throw new Error('Phần đang chọn quá dài. Hãy chọn ít hơn.'); break }
+    keep.add(k)
   }
-  return { text: lines.slice(a, z + 1).join('\n'), cut: a > 0 || z < lines.length - 1 }
+  return { text: lines.filter((_, k) => keep.has(k)).join('\n'), cut: keep.size < lines.length }
 }
 
 // Bấm vào một dòng trong một bước thì "Thêm bước" phải hiểu là cả danh sách các bước
@@ -75,7 +80,7 @@ export function checkAnswer(answer, map, pick) {
   let a
   try { a = JSON.parse(answer.trim().replace(/^```(json)?\s*|\s*```$/g, '')) } catch { bad('không phải JSON') }
   if (!Array.isArray(a?.viec) || typeof a.tom_tat !== 'string') bad('thiếu tom_tat hoặc viec')
-  const scope = map.get(pick), inside = b => b && b.from >= scope.from && b.to <= scope.to, used = new Set(), numbers = s => clean(s).replace(/\d+/g, '#')
+  const zones = [].concat(pick).map(id => map.get(id)), first = Math.min(...zones.map(z => z.to)), inside = b => b && zones.some(z => b.from >= z.from && b.to <= z.to), used = new Set(), numbers = s => clean(s).replace(/\d+/g, '#')
   for (const v of a.viec) {
     if (v?.loai !== 'sua' && v?.loai !== 'them') bad('loại việc lạ')
     if (!Array.isArray(v.chu) || v.chu.some(s => typeof s !== 'string' || /<\/?[a-z][^>]*>/i.test(s))) bad('chu phải là chữ thường, không có mã HTML')
@@ -87,7 +92,7 @@ export function checkAnswer(answer, map, pick) {
       if (used.has(b.id)) bad(`sửa khối ${b.id} hai lần`)
       used.add(b.id)
       // Ngoài vùng chọn chỉ được đánh lại số ở phía sau
-      if (!inside(b) && !(b.from >= scope.to && b.slots.every((s, k) => numbers(s.value) === numbers(v.chu[k])))) bad(`khối ${b.id} nằm ngoài vùng đang chọn`)
+      if (!inside(b) && !(b.from >= first && b.slots.every((s, k) => numbers(s.value) === numbers(v.chu[k])))) bad(`khối ${b.id} nằm ngoài vùng đang chọn`)
     } else {
       const after = map.get(v.sau)
       if (!inside(after)) bad('chỗ thêm nằm ngoài vùng đang chọn')

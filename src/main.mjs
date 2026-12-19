@@ -241,13 +241,13 @@ handle('ai:connect', (st, which) => job(st, async signal => {
 handle('ai:install', (st, which) => job(st, async signal => { await install(which, signal); return { ok: true } }))
 handle('ai:forget', () => fs.rm(aiFile(), { force: true }))
 handle('ai:stop', st => { st.job?.abort() })
-handle('ai:scope', (st, id) => st.html?.scope(id))
+handle('ai:scope', (st, ids) => st.html?.scopes(ids))
 handle('ai:write', (st, o) => job(st, async signal => {
   const ai = await agreed()
   if (!ai) throw aiError('dang-nhap')
   if (st.pdf) {
-    const r = await assistPdf(o, { ai, signal, pdf: () => st.pdf, edit: (i, n, e) => st.pdf.editText(i, n, e), back: () => { st.pdf.undo(); st.pdf.ahead = 0 } }).finally(() => refresh(st))
-    st.editing = false; st.aiAfter = aiNow(st)
+    const r = await assistPdf(o, { ai, signal, pdf: () => st.pdf, edit: (i, n, e) => st.pdf.editText(i, n, e), back: n => { st.pdf.undo(n); st.pdf.ahead = 0 } }).finally(() => refresh(st))
+    st.editing = false; st.aiAfter = aiNow(st); st.aiSteps = r.steps
     refresh(st)
     return r
   }
@@ -258,7 +258,7 @@ handle('ai:back', async st => {
   await commit(st)
   if (!st.aiAfter || aiNow(st) !== st.aiAfter) return { changed: true }
   st.aiAfter = null
-  if (st.pdf) { const r = st.pdf.undo(); refresh(st); return { ok: true, rev: r.rev } }
+  if (st.pdf) { const r = st.pdf.undo(st.aiSteps); refresh(st); return { ok: true, rev: r.rev } }
   await ask(st, { cmd: 'undoMany', n: 1 })
   return { ok: true }
 })

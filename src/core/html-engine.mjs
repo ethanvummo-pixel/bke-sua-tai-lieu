@@ -2,7 +2,7 @@
 // Mọi lệnh chỉ thay đúng đoạn mã liên quan; khi lưu thì bỏ mã số, phần còn lại y nguyên.
 import { parse } from 'parse5'
 import { recode } from './vietnamese.mjs'
-import { outline, applyItems, listAround, label } from './outline.mjs'
+import { outline, applyItems, listAround, label, tidyPicks } from './outline.mjs'
 
 export const ATTR = 'data-bke-id'
 const STRIP = new RegExp(` ${ATTR}="\\d+"`, 'g')
@@ -132,6 +132,12 @@ export class HtmlDoc {
       return { id: at, label: label(map.get(at)) }
     }
     return null
+  }
+
+  // Nhiều chỗ chọn cùng lúc, đã bỏ chỗ trùng nhau
+  scopes(ids, whole) {
+    const map = outline(this.s)
+    return tidyPicks(map, ids.map(id => this.scope(id, whole)?.id)).map(id => ({ id, label: label(map.get(id)) }))
   }
 
   #startTag(e, changes) {

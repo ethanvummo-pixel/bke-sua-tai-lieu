@@ -110,7 +110,12 @@
     </section>
     <section id="aiWork">
       <p id="aiTarget"></p>
-      <button id="aiWider">Chọn khung lớn hơn</button>
+      <div id="aiPick">
+        <button id="aiMulti" aria-pressed="false" title="Bật rồi bấm từng đoạn để thêm hoặc bớt. Giữ Ctrl khi bấm cũng được">Chọn nhiều phần</button>
+        <button id="aiAll">Cả trang</button>
+        <button id="aiWider" title="Chọn khung chứa chỗ đang chọn">Khung lớn hơn</button>
+        <button id="aiNone">Bỏ chọn</button>
+      </div>
       <div id="aiChat">
         <label for="aiNote">Bạn muốn AI làm gì?</label>
         <textarea id="aiNote" rows="4" maxlength="2000" placeholder="Gõ yêu cầu ở đây, hoặc bấm một gợi ý bên dưới rồi viết thêm. Nhấn Enter để gửi"></textarea>

@@ -91,7 +91,7 @@ function startAgent() {
   let painted = 0
   function paintMarks() {
     let n = 0
-    if (mode === 'edit') for (const m of [...marks, ...news]) {
+    if (mode === 'edit') for (const m of [...marks, ...news, ...picks]) {
       if (n >= 400) break
       const el = m.el.isConnected ? m.el : m.id && byId(m.id)
       if (!el) continue
@@ -102,7 +102,7 @@ function startAgent() {
       if (r.bottom < 0 || r.top > innerHeight || r.right < 0 || r.left > innerWidth || !r.width || !r.height) continue
       const box = pool[n] || (pool[n] = mk({ background: 'rgba(255,212,0,.42)', outline: '2px solid #e0a800' }))
       n++
-      css(box, m.fresh ? { background: 'rgba(64,180,90,.2)', outline: '2px solid #4a9e42' } : { background: 'rgba(255,212,0,.42)', outline: '2px solid #e0a800' })
+      css(box, m.pick ? { background: 'rgba(27,127,209,.22)', outline: '2px solid #1b7fd1' } : m.fresh ? { background: 'rgba(64,180,90,.2)', outline: '2px solid #4a9e42' } : { background: 'rgba(255,212,0,.42)', outline: '2px solid #e0a800' })
       put(box, { isConnected: true, getBoundingClientRect: () => r }, 2)
     }
     for (let k = n; k < painted; k++) css(pool[k], { display: 'none' })
@@ -110,7 +110,7 @@ function startAgent() {
   }
   let drawn = false
   const draw = () => {
-    if (marks.length || news.length || painted) { if (!host.isConnected) document.documentElement?.append(host); paintMarks() }
+    if (marks.length || news.length || picks.length || painted) { if (!host.isConnected) document.documentElement?.append(host); paintMarks() }
     if (mode === 'edit' && (sel || hover || drawn)) {
       if (!host.isConnected) document.documentElement?.append(host)
       put(hoverBox, hover !== sel?.el ? hover : null, 1)
@@ -176,7 +176,7 @@ function startAgent() {
         id: sel.id, kind: sel.kind, editing: !!edit, range: rangeIn(),
         font: c.fontFamily.split(',')[0].replace(/["']/g, '').trim(), size: Math.round(parseFloat(c.fontSize) * 10) / 10,
         bold: +c.fontWeight >= 600, italic: c.fontStyle === 'italic', underline: /underline/.test(c.textDecorationLine), align: c.textAlign,
-        color: hex(svg ? c.fill : c.color), bg: hex(getComputedStyle(sel.el).backgroundColor), text: svg ? sel.el.textContent.trim() : undefined,
+        part: rangeIn() ? getSelection().toString() : '', color: hex(svg ? c.fill : c.color), bg: hex(getComputedStyle(sel.el).backgroundColor), text: svg ? sel.el.textContent.trim() : undefined,
       },
     })
   }
@@ -339,6 +339,7 @@ function startAgent() {
     return true
   }
   async function op(o) {
+    if (picks.length) setPicks([])
     const r = await call('html:op', o), p = r.patch
     if (p && !patchPage(p)) { reload(); return r }
     if (r.select) {
@@ -406,7 +407,75 @@ function startAgent() {
   const join = l => l.reduce((a, b) => [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[2], b[2]), Math.max(a[3], b[3])])
   const VIET = /[ăâđêôơưĂÂĐÊÔƠƯ\u1ea0-\u1ef9]/
   const brief = s => { s = s.replace(/\s+/g, ' ').trim(); return s.length > 60 ? s.slice(0, 57) + '...' : s }
-  let found = new Map(), marks = [], news = []
+  let found = new Map(), marks = [], news = [], picks = []
+  // ---- Chọn nhiều đoạn cho Trợ lý AI: kéo chuột để bôi, Ctrl hoặc nút Chọn nhiều phần để thêm bớt ----
+  const picking = { on: false, multi: false }
+  let areaEnd = null // kết thúc lần bôi chọn đang làm
+  const areaBox = mk({ background: 'rgba(27,127,209,.1)', border: '1px solid #1b7fd1' })
+  const pickOf = el => ({ el, id: idOf(el), pick: true })
+  function setPicks(list, all = false) {
+    const ids = new Set()
+    picks = list.filter(p => p.id && !ids.has(p.id) && ids.add(p.id))
+    send({ type: 'picks', ids: picks.map(p => p.id), all })
+  }
+  // Mọi đoạn chữ đang hiện, kèm khung ôm sát chữ theo toạ độ của trang
+  function passages() {
+    const seen = new Map(), w = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT)
+    for (let n; (n = w.nextNode());) {
+      const el = n.parentElement
+      if (!n.data.trim() || el.closest('script,style,svg,noscript,template,select,textarea') || !el.checkVisibility({ checkVisibilityCSS: true })) continue
+      const t = target(el)
+      if (t.kind !== 'text' || seen.has(t.el) || !idOf(t.el)) continue
+      span.selectNodeContents(t.el)
+      const r = span.getBoundingClientRect()
+      if (r.width && r.height) seen.set(t.el, boxOf(r))
+    }
+    return [...seen].map(([el, box]) => ({ ...pickOf(el), box }))
+  }
+  function startArea(e) {
+    const inEdit = edit?.el.contains(elOf(e)) ? edit.el : null, add = e.ctrlKey || picking.multi, at = [e.clientX + scrollX, e.clientY + scrollY]
+    let on = false, list = null, base = [], x = e.clientX, y = e.clientY, timer = 0
+    const paint = () => {
+      const a = [Math.min(at[0], x + scrollX), Math.min(at[1], y + scrollY), Math.max(at[0], x + scrollX), Math.max(at[1], y + scrollY)]
+      css(areaBox, { display: 'block', left: a[0] - scrollX + 'px', top: a[1] - scrollY + 'px', width: a[2] - a[0] + 'px', height: a[3] - a[1] + 'px' })
+      picks = [...base, ...list.filter(p => p.box[0] < a[2] && p.box[2] > a[0] && p.box[1] < a[3] && p.box[3] > a[1] && !base.some(b => b.id === p.id))]
+    }
+    const move = m => {
+      x = m.clientX; y = m.clientY
+      if (!on) {
+        // Bôi trong đoạn đang gõ là bôi vài chữ; ra khỏi đoạn đó mới thành chọn nhiều đoạn
+        const r = inEdit?.getBoundingClientRect()
+        if (Math.hypot(x + scrollX - at[0], y + scrollY - at[1]) < 6 || (r && x > r.left - 4 && x < r.right + 4 && y > r.top - 4 && y < r.bottom + 4)) return
+        on = true; hover = null
+        drag = { area: true }
+        // Đợi chữ đang gõ dở ghi xong rồi mới đo vị trí các đoạn
+        then(async () => {
+          await commit()
+          if (!drag?.area) return
+          base = add ? (picks.length ? picks : sel?.id ? [pickOf(sel.el)] : []) : []
+          select(null); list = passages(); paint()
+          timer = setInterval(() => { const d = y < 30 ? -18 : y > innerHeight - 30 ? 18 : 0; if (d) { scrollBy(0, d); paint() } }, 30)
+        })
+      }
+      getSelection().removeAllRanges()
+      if (list) paint()
+    }
+    const stop = () => {
+      window.removeEventListener('pointermove', move, true)
+      areaEnd = null
+      if (!on) return
+      dropped = true
+      then(() => { clearInterval(timer); drag = null; css(areaBox, { display: 'none' }); setPicks(picks) })
+    }
+    areaEnd?.()
+    areaEnd = stop
+    window.addEventListener('pointermove', move, true)
+  }
+  function togglePick(el) {
+    const id = idOf(el), list = picks.length ? picks : sel?.id ? [pickOf(sel.el)] : []
+    select(null)
+    setPicks(list.some(p => p.id === id) ? list.filter(p => p.id !== id) : [...list, pickOf(el)])
+  }
   // Tô xanh chỗ AI vừa viết, tô vàng chỗ AI để trống cho người dùng điền
   function showNews(ids, pick) {
     const els = ids.map(id => [id, byId(id)]).filter(x => x[1])
@@ -704,6 +773,8 @@ function startAgent() {
     fix: m => fixIssue(m.key),
     fixAll: async m => { await commit(); return fixAll(m.skip) },
     marks: m => setMarks(m.on, m.skip),
+    aiPick: async m => { picking.on = m.on; picking.multi = m.multi; if (m.clear || !m.on) setPicks([]) },
+    aiAll: async () => { await commit(); select(null); setPicks(idOf(document.body) ? [pickOf(document.body)] : passages(), true) },
     news: async m => { await commit(); showNews(m.ids, m.pick) },
     charset: async () => { await commit(); await op({ op: 'charset' }) },
     patch: m => { if (m.patch && !patchPage(m.patch)) setTimeout(() => reload(), 0) },
@@ -762,11 +833,15 @@ function startAgent() {
 
   // ---- Chuột ----
   const mine = e => e.composedPath().includes(host)
+  // Đăng ký trước bộ chặn chuột bên dưới, nếu không sẽ không nhận được lúc thả
+  for (const t of ['pointerup', 'pointercancel', 'blur']) window.addEventListener(t, e => { if (t !== 'blur' || e.target === window) areaEnd?.() }, true)
+  window.addEventListener('pointerdown', e => { if (e.isTrusted && picking.on && mode === 'edit' && !e.button && !e.altKey && !mine(e) && !drag && !move) startArea(e) }, true)
   const elOf = e => (e.target.nodeType === 1 ? e.target : e.target.parentElement)
   for (const t of ['pointerdown', 'pointerup', 'mousedown', 'mouseup', 'click', 'dblclick', 'auxclick', 'touchstart', 'touchend', 'submit', 'contextmenu']) {
     window.addEventListener(t, e => {
       if (!e.isTrusted) return
       if (t === 'pointerdown') dropped = false
+      if (drag?.area) { if (t === 'click') dropped = false; e.preventDefault(); e.stopImmediatePropagation(); return } // thả chuột sau khi bôi chọn không phải là bấm vào trang
       if (mine(e) || drag || move) return
       // Cú bấm do thả chuột sau khi kéo thì không tính là chọn chỗ khác
       if (t === 'click' && dropped) { dropped = false; e.preventDefault(); e.stopImmediatePropagation(); return }
@@ -780,10 +855,12 @@ function startAgent() {
       if (edit?.el.contains(n)) { if (t === 'click' || t === 'submit') e.preventDefault(); return }
       e.preventDefault()
       if (t !== 'click' || !n) return
-      const pt = [e.clientX, e.clientY]
+      const pt = [e.clientX, e.clientY], more = e.ctrlKey
       then(async () => {
         await commit()
         const x = target(n.isConnected ? n : document.elementFromPoint(...pt) || document.body)
+        if (picking.on && x.kind === 'text' && idOf(x.el) && (more || picking.multi)) return togglePick(x.el)
+        if (picks.length) setPicks([])
         if (isPage(x.el)) return select(null)
         select(x.el, x.kind)
         if (sel.id && x.kind === 'text') await startEdit(x.el, sel.id, pt)

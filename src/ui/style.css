@@ -171,3 +171,8 @@ body.phone #pdf::-webkit-scrollbar-thumb{background:#8a9a97;border-radius:3px}
 #aiBody [hidden]{display:none!important}
 .mark.fresh{background:rgba(64,180,90,.25);outline-color:#4a9e42}
 #aiBody .cap{color:var(--soft);font-size:14px}
+#aiPick{display:flex;flex-wrap:wrap;gap:6px}
+#aiPick button{height:34px;padding:0 11px;font-size:14px}
+#aiPick button.on{background:#d5e8f8;border-color:var(--sel);font-weight:600}
+.mark.pick{background:rgba(27,127,209,.25);outline-color:var(--sel)}
+.area{position:fixed;z-index:6;background:rgba(27,127,209,.1);border:1px solid var(--sel);pointer-events:none}

@@ -74,13 +74,13 @@ bke.onEvent(e => {
     sel = e.sel
     if (sel?.kind !== 'svgtext') $('svgEdit').hidden = true
     tools(); aiScope()
-  } else if (e.type === 'svgtext') { $('svgEdit').hidden = false; $('svgText').value = sel.text; $('svgText').focus(); $('svgText').select() }
+  } else if (e.type === 'picks') { ai.picks = e.ids; ai.all = e.all; aiScope() } else if (e.type === 'svgtext') { $('svgEdit').hidden = false; $('svgText').value = sel.text; $('svgText').focus(); $('svgText').select() }
   else if (e.type === 'locked') toast('Phần này do code của trang tự tạo, bản này chưa sửa được.')
   else if (e.type === 'note') toast(e.text)
   else if (e.type === 'key') key(e.key, e.shift)
   else if (e.type === 'image') useImage(e)
   else if (e.type === 'dropFile') open(e.path)
-  else if (e.type === 'loaded') { if (check.auto) autoCheck(); sel = null; if (mode !== 'edit') agent({ cmd: 'mode', mode }); tools(); aiScope(); if (ai.result) agent({ cmd: 'news', ids: ai.result.touched }) }
+  else if (e.type === 'loaded') { if (check.auto) autoCheck(); sel = null; if (mode !== 'edit') agent({ cmd: 'mode', mode }); if (ai.open) { ai.picks = []; agent({ cmd: 'aiPick', on: true, multi: ai.multi }) } tools(); aiScope(); if (ai.result) agent({ cmd: 'news', ids: ai.result.touched }) }
 })
 
 // ---- Mở, lưu, xuất ----
@@ -428,7 +428,7 @@ async function draw(i) {
     h.className = 'hit ' + (kind === 'image' ? 'img' : '')
     h.dataset.n = o.n
     h.style.cssText = `left:${o.box[0] * k - 2}px;top:${o.box[1] * k - 2}px;width:${(o.box[2] - o.box[0]) * k + 4}px;height:${(o.box[3] - o.box[1]) * k + 4}px`
-    h.addEventListener('pointerdown', e => { e.stopPropagation(); e.preventDefault(); kind === 'image' ? grabImage(e, i, o, h) : typeAt(i, o, e) })
+    h.addEventListener('pointerdown', e => { e.stopPropagation(); e.preventDefault(); if (kind === 'image') return grabImage(e, i, o, h); if (!ai.open || mode !== 'edit' || e.button) return typeAt(i, o, e); const more = e.ctrlKey || ai.multi; pickDown(e, u => { if (more) return togglePick(i, o); clearPicks(); typeAt(i, o, u) }) })
     d.append(h)
     return h
   }
@@ -448,7 +448,7 @@ function markImage(h) {
 function pickPdf(s) {
   closePalette()
   document.querySelectorAll('.hit.on').forEach(h => { h.classList.remove('on'); h.querySelector('.grip')?.remove() })
-  pdf.sel = s
+  pdf.sel = s; pdf.part = ''
   const o = s?.o
   sel = !s ? null : s.kind === 'image' ? { id: o.n, kind: 'image' }
     : { id: o.n, kind: 'text', font: o.family, size: o.size / 0.75, bold: o.bold, italic: o.italic, color: o.color, align: o.align }
@@ -464,7 +464,7 @@ async function pdfRun(name, ...a) {
   return r
 }
 async function redraw(rev) {
-  pdf.rev = rev
+  pdf.rev = rev; ai.picks = [] // trang đã đổi nên số thứ tự các đoạn không còn đúng
   pdf.views.clear()
   await Promise.all([...$('pdf').children].map((d, i) => (d.near ? draw(i) : null)))
 }
@@ -472,7 +472,9 @@ function setPlacing(on) { pdf.placing = on; $('pdf').classList.toggle('placing',
 
 const point = (e, i) => { const r = pageEl(i).getBoundingClientRect(); return [(e.clientX - r.left) / scale(i), (e.clientY - r.top) / scale(i)] }
 async function pageDown(e, i) {
-  if (mode !== 'edit' || e.target.closest('.typing,.mover')) return
+  if (mode !== 'edit') return
+  if (ai.open && !pdf.placing && !e.button && !e.target.closest('.mover')) pickDown(e, e.target.closest('.typing') || ai.multi ? null : () => { clearPicks(); aiScope() })
+  if (e.target.closest('.typing,.mover') || (ai.open && ai.multi)) return
   const at = point(e, i), placing = pdf.placing
   await finishTyping()
   pickPdf(null)
@@ -701,9 +703,9 @@ function markPage(i) {
   const d = pageEl(i), k = scale(i)
   if (!d) return
   d.querySelectorAll('.mark').forEach(x => x.remove())
-  const fresh = ai.result?.at?.page === i && ai.result.box ? [ai.result.box] : []
-  for (const b of [...(check.open ? openIssues().filter(x => x.page === i).flatMap(x => x.boxes || []) : []), ...fresh]) {
-    const m = el('div', { className: 'mark' + (fresh.includes(b) ? ' fresh' : '') })
+  const on = (list, cls) => (list || []).filter(x => x.page === i).map(x => [x.box, cls])
+  for (const [b, cls] of [...(check.open ? openIssues().filter(x => x.page === i).flatMap(x => x.boxes || []).map(b => [b, '']) : []), ...on(ai.result?.marks, ' fresh'), ...on(ai.picks, ' pick')]) {
+    const m = el('div', { className: 'mark' + cls })
     m.style.cssText = `left:${b[0] * k - 3}px;top:${b[1] * k - 2}px;width:${(b[2] - b[0]) * k + 6}px;height:${(b[3] - b[1]) * k + 4}px`
     d.append(m)
   }
@@ -860,7 +862,7 @@ async function fix(i, button) {
 }
 
 // ---- Trợ lý AI ----
-const ai = { open: false, agreed: null, found: null, lack: '', busy: false, result: null, scope: null, n: 0 }
+const ai = { open: false, agreed: null, found: null, lack: '', busy: false, result: null, scope: null, n: 0, picks: [], multi: false }
 const AI_NAME = { chatgpt: 'ChatGPT', claude: 'Claude' }
 function drawAi() {
   const part = ai.busy ? 'aiBusy' : !ai.agreed ? 'aiStart' : ai.result ? 'aiDone' : 'aiWork'
@@ -869,19 +871,27 @@ function drawAi() {
   $('aiUsing').textContent = ai.agreed ? 'Đang dùng ' + AI_NAME[ai.agreed] : ''
   $('aiRecheck').hidden = !ai.lack
   for (const b of document.querySelectorAll('[data-noi]')) { const k = b.dataset.noi, has = !ai.found || ai.found[k]; b.disabled = !ai.found; b.hidden = !!ai.lack; b.classList.toggle('main', !!has); b.textContent = has ? 'Dùng ' + AI_NAME[k] : `Cài và dùng ${AI_NAME[k]}` }
-  $('aiWider').hidden = isPdf()
+  $('aiWider').hidden = isPdf() || ai.picks.length > 0
+  $('aiNone').hidden = !ai.picks.length
+  $('aiMulti').classList.toggle('on', ai.multi); $('aiMulti').setAttribute('aria-pressed', ai.multi)
   $('aiStepNote').hidden = !isPdf()
   const s = ai.scope
-  $('aiTarget').replaceChildren(s ? 'Đang sửa: ' : 'Hãy bấm vào đoạn chữ muốn sửa trên trang.', ...(s ? [el('b', { textContent: `"${s.label}"` })] : []))
+  $('aiTarget').replaceChildren(s ? (s.count > 1 ? `Đang chọn ${s.count} phần: ` : s.part ? 'Chỉ sửa cụm chữ: ' : s.all ? 'Đang chọn ' : 'Đang sửa: ') : ai.multi ? 'Bấm từng đoạn trên trang để thêm hoặc bớt.' : 'Bấm vào một đoạn trên trang, hoặc kéo chuột qua nhiều đoạn để bôi chọn.', ...(s ? [el('b', { textContent: s.all ? 'cả tài liệu' : `"${s.label}"` })] : []))
   $('aiWider').disabled = $('aiSend').disabled = !s
   for (const b of document.querySelectorAll('[data-ai]')) b.disabled = isPdf() && b.dataset.ai === 'buoc'
 }
 async function aiScope() {
   if (!ai.open) return
-  if (isPdf()) { const o = pdf.sel?.kind === 'text' && pdf.sel.o; ai.n++; ai.scope = o && o.text.trim() ? { label: o.text.length > 90 ? o.text.slice(0, 87) + '...' : o.text } : null; return drawAi() }
-  const n = ++ai.n, ok = sel?.id != null && (sel.kind === 'text' || sel.kind === 'box'), s = ok ? await bke.aiScope(sel.id) : null
+  const n = ++ai.n, short = (t, m = 90) => (t.length > m ? t.slice(0, m - 3).trimEnd() + '...' : t), join = l => (l.length > 1 ? short(l.slice(0, 3).map(t => short(t, 32)).join('", "') + (l.length > 3 ? '", ...' : ''), 130) : short(l[0]))
+  if (isPdf()) {
+    const o = pdf.sel?.kind === 'text' && pdf.sel.o, list = ai.picks.length ? ai.picks.map(p => p.text) : o && o.text.trim() ? [o.text] : [], part = ai.picks.length ? '' : pdf.part
+    ai.scope = list.length ? { count: list.length, part, label: part ? short(part) : join(list) } : null
+    return drawAi()
+  }
+  const ok = sel?.id != null && (sel.kind === 'text' || sel.kind === 'box'), part = ai.picks.length ? '' : sel?.part || ''
+  const s = ai.picks.length || ok ? await bke.aiScope(ai.picks.length ? ai.picks : [sel.id]) : null
   if (n !== ai.n) return
-  ai.scope = s && !s.error ? s : null
+  ai.scope = s?.length ? { count: s.length, part, all: ai.picks.length && ai.all, label: part ? short(part) : join(s.map(x => x.label)) } : null
   drawAi()
 }
 async function toggleAi(on) {
@@ -893,12 +903,14 @@ async function toggleAi(on) {
   $('aiPanel').hidden = !on
   $('ai').classList.toggle('on', on); $('ai').setAttribute('aria-expanded', on)
   fitFrame(); fitPdf(on)
+  if (!on) { ai.multi = false; clearPicks() }
+  if (!isPdf() && doc) bke.agent({ cmd: 'aiPick', on, multi: false })
   if (!on) return
   $('aiStartNote').textContent = ''
   ai.found = null; drawAi() // khóa nút tới khi tìm xong AI trên máy
   await aiLook(); aiScope()
 }
-function resetAi() { ai.result = null; ai.scope = null; $('aiNote').value = ''; drawHints(); toggleAi(false) }
+function resetAi() { ai.result = null; ai.scope = null; ai.picks = []; ai.multi = false; $('aiNote').value = ''; drawHints(); toggleAi(false) }
 $('ai').onclick = () => { cancelColor(); toggleAi(!ai.open) }
 $('aiClose').onclick = () => toggleAi(false)
 async function aiLook() {
@@ -949,23 +961,109 @@ $('aiForget').onclick = async () => {
 }
 $('aiStop').onclick = () => bke.aiStop()
 $('aiWider').onclick = () => agent({ cmd: 'parent' })
+
+// ---- Chọn nhiều phần ----
+function clearPicks() {
+  const had = ai.picks.length
+  ai.picks = []; ai.all = false
+  if (isPdf()) { if (had) markAll() } else if (had && doc) bke.agent({ cmd: 'aiPick', on: ai.open, multi: ai.multi, clear: true })
+}
+const markAll = () => [...$('pdf').children].forEach((_, i) => markPage(i))
+$('aiMulti').onclick = async () => {
+  ai.multi = !ai.multi
+  if (!isPdf()) await agent({ cmd: 'aiPick', on: true, multi: ai.multi })
+  else if (ai.multi) { const s = pdf.sel; await finishTyping(); if (s?.kind === 'text' && !ai.picks.length) setPicks(pdf.sel?.kind === 'text' ? [asPick(pdf.sel.i, pdf.sel.o)] : []) }
+  drawAi()
+}
+$('aiNone').onclick = () => { clearPicks(); aiScope() }
+$('aiAll').onclick = async () => {
+  if (!isPdf()) return agent({ cmd: 'aiAll' })
+  // Trang đang chiếm giữa màn hình
+  await finishTyping()
+  const v = $('pdf').getBoundingClientRect(), mid = v.top + v.height / 2, i = Math.max(0, [...$('pdf').children].findIndex(d => d.getBoundingClientRect().bottom > mid)), page = await draw(i)
+  setPicks([...(ai.multi ? ai.picks.filter(p => p.page !== i) : []), ...page.texts.filter(usable).map(o => asPick(i, o))])
+}
+const usable = o => o.text.trim() && !o.old
+const asPick = (page, o) => ({ page, n: o.n, text: o.text, box: o.box })
+const samePick = (a, b) => a.page === b.page && a.n === b.n
+function setPicks(list) {
+  ai.picks = list.sort((a, b) => a.page - b.page || a.n - b.n)
+  if (list.length) pickPdf(null)
+  markAll(); aiScope()
+}
+// PDF: nhấn chuột khi bảng AI đang mở. Kéo thì bôi chọn các đoạn, chỉ bấm thì như thường
+function pickDown(e, click) {
+  const box = $('pdf'), add = e.ctrlKey || ai.multi, home = pdf.typing?.el.contains(e.target) ? pdf.typing.el : null, at = [e.clientX + box.scrollLeft, e.clientY + box.scrollTop]
+  const s = pdf.sel
+  let on = false, base = [], x = e.clientX, y = e.clientY, timer = 0, area
+  const paint = () => {
+    const r = [Math.min(at[0] - box.scrollLeft, x), Math.min(at[1] - box.scrollTop, y), Math.max(at[0] - box.scrollLeft, x), Math.max(at[1] - box.scrollTop, y)]
+    area.style.cssText = `left:${r[0]}px;top:${r[1]}px;width:${r[2] - r[0]}px;height:${r[3] - r[1]}px`
+    const hit = [...base]
+    for (const [i, v] of pdf.views) {
+      const d = pageEl(i).getBoundingClientRect(), k = scale(i)
+      if (d.bottom < r[1] || d.top > r[3]) continue
+      for (const o of v.texts) if (usable(o) && d.left + o.box[0] * k < r[2] && d.left + o.box[2] * k > r[0] && d.top + o.box[1] * k < r[3] && d.top + o.box[3] * k > r[1]) { const p = asPick(i, o); if (!hit.some(q => samePick(p, q))) hit.push(p) }
+    }
+    if (hit.length === ai.picks.length && hit.every((p, k) => samePick(p, ai.picks[k]))) return
+    ai.picks = hit; markAll()
+  }
+  const move = async m => {
+    x = m.clientX; y = m.clientY
+    if (!on) {
+      // Bôi trong đoạn đang gõ là bôi vài chữ; ra khỏi đoạn đó mới thành chọn nhiều đoạn
+      const r = home?.getBoundingClientRect()
+      if (Math.hypot(x + box.scrollLeft - at[0], y + box.scrollTop - at[1]) < 6 || (r && x > r.left - 4 && x < r.right + 4 && y > r.top - 4 && y < r.bottom + 4)) return
+      on = true
+      base = add ? (ai.picks.length ? ai.picks : s?.kind === 'text' ? [asPick(s.i, s.o)] : []) : []
+      ai.picks = []
+      await finishTyping(); pickPdf(null)
+      area = el('div', { className: 'area' }); document.body.append(area)
+      timer = setInterval(() => { const v = box.getBoundingClientRect(), d = y < v.top + 30 ? -22 : y > v.bottom - 30 ? 22 : 0; if (d) { box.scrollTop += d; paint() } }, 30)
+    }
+    getSelection().removeAllRanges()
+    if (area) paint()
+  }
+  const stop = u => {
+    window.removeEventListener('pointermove', move)
+    for (const t of ['pointerup', 'pointercancel', 'blur']) window.removeEventListener(t, stop)
+    clearInterval(timer)
+    if (!on) { if (u.type === 'pointerup') click?.(u) } else { area?.remove(); setPicks([...ai.picks]) }
+  }
+  window.addEventListener('pointermove', move)
+  for (const t of ['pointerup', 'pointercancel', 'blur']) window.addEventListener(t, stop)
+}
+function togglePick(i, o) {
+  const p = asPick(i, o), s = pdf.sel, list = ai.picks.length ? ai.picks : s?.kind === 'text' ? [asPick(s.i, s.o)] : []
+  if (usable(o)) setPicks(list.some(q => samePick(p, q)) ? list.filter(q => !samePick(p, q)) : [...list, p])
+}
+// Nhớ cụm chữ đang bôi trong đoạn PDF, kể cả khi bấm sang khung yêu cầu
+document.addEventListener('selectionchange', () => {
+  const s = getSelection(), t = pdf.typing
+  if (!ai.open || !t || !t.el.contains(s.anchorNode) || !t.el.contains(s.focusNode)) return
+  const part = s.toString().trim()
+  if (part !== (pdf.part || '')) { pdf.part = part === t.el.innerText.trim() ? '' : part; aiScope() }
+})
 async function aiWrite(o) {
   const d = doc.file, r = await aiRun('AI đang viết...', () => bke.aiWrite(o))
   if (!r || doc.file !== d) return false
   ai.result = { ...r, ask: o }
-  $('aiSummary').textContent = r.summary + (r.todo ? ` Còn ${r.todo} chỗ tô vàng cần bạn điền thông tin.` : '') + (r.cut ? ' Tài liệu rất dài nên AI chỉ đọc phần quanh chỗ này.' : '')
+  $('aiSummary').textContent = r.summary + (r.todo ? ` Còn ${r.todo} chỗ tô vàng cần bạn điền thông tin.` : '') + (r.cut ? ' Tài liệu rất dài nên AI chỉ đọc phần quanh chỗ này.' : '') + (r.kept ? ` Có ${r.kept} đoạn không đủ chỗ hoặc dùng font cũ nên giữ nguyên.` : '')
+  ai.multi = false; ai.picks = []; ai.all = false
   $('aiMore').value = ''
   if (isPdf()) { pickPdf(null); await redraw(r.rev); if (r.missing?.length) toast(`Máy không có font "${r.missing[0]}" nên đã dùng font gần giống.`) }
   if (!ai.open) { closeResult(); return true }
   drawAi()
-  if (isPdf()) await showPdf(r.at.page, r.box); else await agent({ cmd: 'news', ids: r.touched })
+  if (isPdf()) { const m = r.marks.reduce((a, b) => (b.page < a.page || (b.page === a.page && b.box[1] < a.box[1]) ? b : a)); await showPdf(m.page, m.box) } else { await agent({ cmd: 'aiPick', on: true, multi: false, clear: true }); await agent({ cmd: 'news', ids: r.touched }) }
   return true
 }
 // Chỗ đang chọn, kèm chữ vừa gõ dở
 async function aiAsk(o) {
-  if (!isPdf()) return aiWrite({ id: sel?.id, ...o })
+  const part = ai.scope?.part || undefined
+  if (!isPdf()) return aiWrite({ ids: ai.picks.length ? ai.picks : [sel?.id], part, ...o })
   await finishTyping()
-  return pdf.sel?.kind === 'text' && aiWrite({ at: { page: pdf.sel.i, n: pdf.sel.o.n }, ...o })
+  const at = ai.picks.length ? ai.picks.map(({ page, n }) => ({ page, n })) : pdf.sel?.kind === 'text' ? [{ page: pdf.sel.i, n: pdf.sel.o.n }] : []
+  return at.length > 0 && aiWrite({ at, part, ...o })
 }
 // Gợi ý chỉ điền sẵn câu vào khung; người dùng viết thêm rồi mới gửi
 const HINTS = { ky: 'Viết kỹ hơn, giải thích rõ và thêm ví dụ.', buoc: 'Thêm những bước còn thiếu để người mới làm theo được.', gon: 'Viết gọn lại, giữ đủ ý chính.', de: 'Viết dễ hiểu hơn, bỏ từ chuyên môn.' }
@@ -992,12 +1090,11 @@ for (const [box, button] of [['aiNote', 'aiSend'], ['aiMore', 'aiAgain']]) $(box
   if ($(button).disabled) toast('Hãy bấm vào đoạn chữ muốn sửa trên trang trước.'); else $(button).click()
 }
 // Giữ kết quả: bỏ tô màu, chọn lại chỗ vừa làm. Người dùng sửa tiếp trên trang cũng tính là giữ
-function closeResult(pick) {
-  const old = ai.result
+function closeResult(scope) {
   ai.result = null
   drawAi()
-  if (isPdf()) { if (old?.at) markPage(old.at.page); return }
-  return agent({ cmd: 'news', ids: [], pick })
+  if (isPdf()) return markAll()
+  return agent({ cmd: 'news', ids: [], pick: scope?.length === 1 ? scope[0] : undefined })
 }
 async function aiUndo() {
   ai.busy = true // lần hoàn tác này không phải do người dùng tự sửa
@@ -1016,7 +1113,8 @@ $('aiAgain').onclick = async () => {
   await closeResult()
   if (await aiWrite({ ...old.ask, scope: old.scope, before: { tom_tat: old.summary, viec: old.items }, note })) return
   // Không viết lại được thì đưa bản vừa rồi trở về
-  if (isPdf()) { if (!(await pdfRun('editText', old.at.page, old.at.n, { text: old.items[0].chu[0], rev: pdf.rev }))) return } else { if (!doc.redo) return; await agent({ cmd: 'redo' }) }
+  if (!doc.redo) return
+  if (isPdf()) for (let k = 0; k < old.steps; k++) await pdfRun('redo'); else await agent({ cmd: 'redo' })
   toast('Chưa viết lại được nên vẫn giữ bản vừa rồi. Không ưng thì bấm Hoàn tác.')
 }
 

@@ -326,13 +326,13 @@ const ai = {
   aiInstall: which => job(async signal => { await install(which, signal); return { ok: true } }),
   aiForget: () => localStorage.removeItem('tro-ly-ai'),
   aiStop: () => { st.job?.abort() },
-  aiScope: id => st.html?.scope(id),
+  aiScope: ids => st.html?.scopes(ids),
   aiWrite: o => job(async signal => {
     const ai = agreed()
     if (!ai) throw aiError('dang-nhap')
     if (st.pdf) {
-      const r = await assistPdf(o, { ai, signal, pdf: () => st.pdf, edit: (i, n, e) => pdfOp('editText', i, n, e), back: () => { st.pdf.undo(); st.pdf.ahead = 0 } }).finally(refresh)
-      st.aiAfter = aiNow()
+      const r = await assistPdf(o, { ai, signal, pdf: () => st.pdf, edit: (i, n, e) => pdfOp('editText', i, n, e), back: n => { st.pdf.undo(n); st.pdf.ahead = 0 } }).finally(refresh)
+      st.aiAfter = aiNow(); st.aiSteps = r.steps
       refresh()
       return r
     }
@@ -342,7 +342,7 @@ const ai = {
     await commit()
     if (!st.aiAfter || aiNow() !== st.aiAfter) return { changed: true }
     st.aiAfter = null
-    if (st.pdf) { const r = st.pdf.undo(); refresh(); return { ok: true, rev: r.rev } }
+    if (st.pdf) { const r = st.pdf.undo(st.aiSteps); refresh(); return { ok: true, rev: r.rev } }
     await ask({ cmd: 'undoMany', n: 1 })
     return { ok: true }
   },
