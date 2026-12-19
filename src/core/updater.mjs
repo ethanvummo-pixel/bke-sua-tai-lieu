@@ -8,7 +8,7 @@ const { autoUpdater } = updaterPkg
 const EVERY = 4 * 60 * 60 * 1000
 const reopenFile = () => path.join(app.getPath('userData'), 'mo-lai.json')
 
-export const update = { state: 'idle', version: null }
+export const update = { state: 'idle', version: null, percent: 0 }
 
 let tell = () => {}
 function change(state, version = update.version) { Object.assign(update, { state, version }); tell(update) }
@@ -20,7 +20,8 @@ export function startUpdater(notify) {
   autoUpdater.logger = null
   autoUpdater.autoDownload = true
   autoUpdater.autoInstallOnAppQuit = true
-  autoUpdater.on('update-available', i => set('loading', i.version))
+  autoUpdater.on('update-available', i => { update.percent = 0; set('loading', i.version) })
+  autoUpdater.on('download-progress', p => { update.percent = Math.round(p.percent); if (update.state === 'loading') tell(update) })
   autoUpdater.on('update-downloaded', i => set('ready', i.version))
   autoUpdater.on('error', () => { if (update.state === 'installing') set('ready'); else if (update.state !== 'ready') set('idle', null) })
   const check = () => { if (update.state === 'idle') autoUpdater.checkForUpdates().catch(() => {}) }
@@ -28,14 +29,14 @@ export function startUpdater(notify) {
   setInterval(check, EVERY).unref()
 }
 
-// Người dùng tự bấm kiểm tra: trả về câu trả lời để hiện ra
+// Người dùng tự bấm kiểm tra: có bản mới (found) thì giao diện tải và cài luôn, không thì hiện câu trả lời
 export async function checkNow() {
   if (!app.isPackaged) return { text: 'Bản đang chạy thử không tự cập nhật.' }
-  if (update.state === 'ready') return { text: `Bản ${update.version} đã tải xong. Bấm nút cập nhật ở phía trên.` }
-  if (update.state === 'loading') return { text: `Đang tải bản ${update.version}. Tải xong sẽ có nút báo ở phía trên.` }
+  if (update.state === 'ready') return { found: true, text: `Bản ${update.version} đã tải xong.` }
+  if (update.state === 'loading') return { found: true, text: `Đang tải bản ${update.version}.` }
   try {
     const r = await autoUpdater.checkForUpdates()
-    return { text: r?.isUpdateAvailable ? `Có bản ${r.updateInfo.version}, đang tải. Tải xong sẽ có nút báo ở phía trên.` : 'Bạn đang dùng bản mới nhất.' }
+    return r?.isUpdateAvailable ? { found: true, text: `Có bản ${r.updateInfo.version}, đang tải.` } : { text: 'Bạn đang dùng bản mới nhất.' }
   } catch { return { text: 'Chưa kiểm tra được bản mới. Hãy xem lại kết nối mạng rồi thử lại.' } }
 }
 

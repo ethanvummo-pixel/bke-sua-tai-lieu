@@ -125,6 +125,8 @@ body.drop main::after{content:"Thả file vào đây";position:absolute;inset:12
 #updating .turn{width:64px;height:64px;color:var(--teal);animation:xoay 1.4s linear infinite}
 #updating .run{height:10px;margin:22px 0 18px;border-radius:5px;background:#cfdcd9;overflow:hidden}
 #updating .run i{display:block;width:38%;height:100%;border-radius:5px;background:var(--teal);animation:chay 1.3s ease-in-out infinite}
+#updating .run i.real{animation:none;transition:width .4s}
+#updateLater{height:40px;margin-top:20px;padding:0 22px;cursor:pointer}
 @keyframes xoay{to{transform:rotate(360deg)}}
 @keyframes chay{from{transform:translateX(-110%)}to{transform:translateX(280%)}}
 @keyframes hien{from{opacity:0}}

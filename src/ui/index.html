@@ -111,10 +111,11 @@
 <div id="updating" role="alert" hidden>
   <div class="box">
     <svg class="turn" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.6-5.9M20 3v4.5h-4.5"/></svg>
-    <h1>Đang cập nhật</h1>
+    <h1 id="updatingName">Đang cập nhật</h1>
     <p id="updatingTo"></p>
-    <div class="run" aria-hidden="true"><i></i></div>
-    <p>App sẽ đóng trong giây lát rồi tự mở lại. Bạn không cần bấm gì.</p>
+    <div class="run" aria-hidden="true"><i id="updatingBar"></i></div>
+    <p id="updatingHint">App sẽ đóng trong giây lát rồi tự mở lại. Bạn không cần bấm gì.</p>
+    <button id="updateLater" hidden>Để sau</button>
   </div>
 </div>
 <div id="toast" role="status" aria-live="polite"></div>

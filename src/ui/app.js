@@ -851,25 +851,49 @@ async function fix(i, button) {
 }
 
 // ---- Bản mới ----
+let wantNow = false, installing = false // wantNow: người dùng đã bấm kiểm tra, có bản mới là cài luôn
 function showUpdate(u) {
-  $('update').hidden = u.state !== 'ready'
-  $('updating').hidden = u.state !== 'installing'
-  $('updatingTo').textContent = `Lên bản ${u.version}`
+  if (wantNow && u.state === 'idle') { wantNow = false; toast('Chưa tải được bản mới. Hãy xem lại kết nối mạng rồi thử lại.') }
+  const loading = wantNow && u.state === 'loading', closing = u.state === 'installing'
+  $('update').hidden = u.state !== 'ready' || wantNow
   $('update').textContent = 'Có bản mới, bấm để cập nhật'
   $('update').title = `Cài bản ${u.version}. App sẽ tự mở lại.`
+  $('updating').hidden = !loading && !closing
+  $('updatingName').textContent = loading ? 'Đang tải bản mới' : 'Đang cập nhật'
+  $('updatingTo').textContent = `Lên bản ${u.version}` + (loading && u.percent ? `, đã tải ${u.percent}%` : '')
+  $('updatingBar').classList.toggle('real', loading && u.percent > 0)
+  $('updatingBar').style.width = loading && u.percent ? u.percent + '%' : ''
+  $('updatingHint').textContent = loading ? 'Tải xong app sẽ tự cập nhật rồi mở lại. Bạn không cần bấm gì.' : 'App sẽ đóng trong giây lát rồi tự mở lại. Bạn không cần bấm gì.'
+  $('updateLater').hidden = !loading
+  if (wantNow && u.state === 'ready') { wantNow = false; installUpdate(u) }
 }
-bke.onUpdate(showUpdate)
-$('update').onclick = async () => {
-  cancelColor()
-  if (isPdf()) await finishTyping()
-  else if (doc) await agent({ cmd: 'commit' })
-  await ask(bke.installUpdate())
+let lastUpdate = null
+bke.onUpdate(u => { lastUpdate = u; showUpdate(u) })
+async function installUpdate(u) {
+  if (installing) return
+  installing = true
+  try {
+    cancelColor()
+    if (isPdf()) await finishTyping()
+    else if (doc) await agent({ cmd: 'commit' })
+    await ask(bke.installUpdate())
+  } finally { installing = false; if (u?.state === 'ready') $('update').hidden = false }
 }
-$('checkUpdate').onclick = async () => { toast('Đang kiểm tra...'); const r = await ask(bke.checkUpdate()); if (r) toast(r.text) }
+$('update').onclick = () => installUpdate()
+$('checkUpdate').onclick = async () => {
+  wantNow = true
+  toast('Đang kiểm tra...')
+  const r = await ask(bke.checkUpdate())
+  if (!r?.found) { wantNow = false; if (r) toast(r.text); return }
+  $('toast').classList.remove('show')
+  if (wantNow && lastUpdate) showUpdate(lastUpdate)
+}
+$('updateLater').onclick = () => { wantNow = false; showUpdate(lastUpdate); toast('App tải tiếp ở phía sau. Tải xong sẽ có nút vàng để bạn cập nhật lúc nào tiện.') }
 
 // ---- Khởi động ----
 const first = await bke.ready()
 $('version').firstElementChild.textContent = 'Phiên bản ' + first.version
+lastUpdate = first.update
 showUpdate(first.update)
 if (first.updated) toast(`Đã cập nhật xong. Bạn đang dùng bản ${first.version}.`)
 $('font').replaceChildren(...first.fonts.map(f => Object.assign(new Option(f, f), { style: `font-family:"${f}"` })))
