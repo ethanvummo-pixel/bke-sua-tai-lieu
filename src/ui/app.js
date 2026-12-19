@@ -1,0 +1,645 @@
+const $ = id => document.getElementById(id)
+const bke = window.bke
+let doc = null, sel = null, mode = 'edit'
+const pdf = { pages: [], views: new Map(), zoom: 1, sel: null, typing: null, placing: false, seen: null }
+
+// ---- Thông báo ----
+let toastTimer
+function toast(text, action) {
+  const t = $('toast')
+  t.replaceChildren(Object.assign(document.createElement('span'), { textContent: text }))
+  if (action) t.append(Object.assign(document.createElement('button'), { textContent: action.label, onclick: () => { t.classList.remove('show'); action.run() } }))
+  t.classList.add('show')
+  clearTimeout(toastTimer)
+  toastTimer = setTimeout(() => t.classList.remove('show'), action ? 9000 : 5000)
+}
+// Gọi phần lõi; có lỗi thì hiện cho người dùng và trả về undefined
+async function ask(p) {
+  const r = await p
+  if (r?.error) { toast(r.error); return undefined }
+  return r
+}
+const agent = msg => ask(bke.agent(msg))
+
+// ---- Thanh công cụ ----
+const isPdf = () => doc?.kind === 'pdf'
+const TEXT = ['font', 'size', 'smaller', 'bigger', 'bold', 'italic', 'underline', 'left', 'center', 'right']
+function tools() {
+  const on = !!doc, editing = on && mode === 'edit', ok = editing && sel?.id != null
+  for (const b of document.querySelectorAll('.doc')) b.disabled = !on
+  $('save').disabled = !on
+  const textual = ok && (sel.kind === 'text' || sel.kind === 'box')
+  for (const b of TEXT) $(b).disabled = !textual
+  $('underline').disabled = !textual || isPdf()
+  if (ok && sel.kind === 'svgtext') for (const b of ['font', 'size', 'smaller', 'bigger', 'bold', 'italic']) $(b).disabled = false
+  $('color').disabled = !(textual || (ok && sel.kind === 'svgtext'))
+  $('bg').disabled = !textual || isPdf()
+  $('image').disabled = $('addText').disabled = !editing
+  $('image').querySelector('span').textContent = ok && sel.kind === 'image' ? 'Thay hình' : 'Chèn hình'
+  $('undo').disabled = !editing || !(doc.undo || doc.dirty)
+  $('redo').disabled = !editing || !doc.redo
+  for (const b of ['bold', 'italic', 'underline']) $(b).classList.toggle('on', !!(ok && sel[b]))
+  const al = { start: 'left', justify: 'left', end: 'right' }[sel?.align] || sel?.align
+  for (const b of ['left', 'center', 'right']) $(b).classList.toggle('on', ok && al === b)
+  if (document.activeElement !== $('size')) $('size').value = ok && sel.size ? Math.round(sel.size * 10) / 10 : ''
+  $('color').style.setProperty('--c', sel?.color || '#20302e')
+  $('bg').style.setProperty('--c', sel?.bg || 'transparent')
+  const f = $('font')
+  f.querySelector('.extra')?.remove()
+  if (ok && sel.font && ![...f.options].some(o => o.value === sel.font)) f.prepend(Object.assign(new Option(sel.font, sel.font), { className: 'extra' }))
+  f.value = ok ? sel.font || '' : ''
+  for (const b of document.querySelectorAll('[data-for]')) b.hidden = b.dataset.for !== doc?.kind
+  $('restore').disabled = !doc?.original
+  $('name').textContent = doc ? (doc.dirty ? '• ' : '') + doc.name : ''
+  $('name').title = doc?.file || ''
+  // Hàng thứ hai luôn cao bằng nhau để trang không bị nhảy khi bấm vào chữ
+  $('tools').hidden = !on
+  const fmt = document.querySelector('.fmt')
+  fmt.hidden = !ok || sel.kind === 'image'
+  $('underline').hidden = $('bg').hidden = isPdf()
+  $('block').hidden = !ok || isPdf()
+  $('remove').hidden = !ok
+  $('zoomBox').hidden = !isPdf()
+  $('zoom').textContent = Math.round(pdf.zoom * 100) + '%'
+  $('hint').hidden = !fmt.hidden
+  $('hint').textContent = pdf.placing ? 'Bấm vào chỗ muốn đặt chữ trên trang'
+    : ok ? (isPdf() ? 'Kéo hình để dời chỗ, kéo góc để đổi cỡ' : 'Kéo ô vuông ở góc để đổi cỡ hình')
+      : 'Bấm vào chữ hoặc hình để sửa'
+}
+
+bke.onState(s => { if (doc) Object.assign(doc, s); tools() })
+bke.onEvent(e => {
+  if (e.type === 'select') {
+    if (e.sel?.id !== sel?.id) closePalette()
+    sel = e.sel
+    if (sel?.kind !== 'svgtext') $('svgEdit').hidden = true
+    tools()
+  } else if (e.type === 'svgtext') { $('svgEdit').hidden = false; $('svgText').value = sel.text; $('svgText').focus(); $('svgText').select() }
+  else if (e.type === 'locked') toast('Phần này do code của trang tự tạo, bản này chưa sửa được.')
+  else if (e.type === 'note') toast(e.text)
+  else if (e.type === 'key') key(e.key, e.shift)
+  else if (e.type === 'image') useImage(e)
+  else if (e.type === 'dropFile') open(e.path)
+  else if (e.type === 'loaded') { sel = null; if (mode !== 'edit') agent({ cmd: 'mode', mode }); tools() }
+})
+
+// ---- Mở, lưu, xuất ----
+async function open(file) {
+  if (isPdf()) await finishTyping()
+  const r = await ask(bke.open(file))
+  if (r) show(r)
+}
+function show(r) {
+  closePalette()
+  doc = r; sel = null; mode = 'edit'
+  $('toast').classList.remove('show')
+  $('svgEdit').hidden = true
+  $('empty').hidden = true
+  $('frame').hidden = r.kind !== 'html'; $('pdf').hidden = r.kind !== 'pdf'
+  if (r.kind === 'html') $('frame').src = r.url + '?t=' + Date.now()
+  else {
+    $('frame').src = 'about:blank'
+    openPdf(r.info)
+    if (r.info.scan) toast('PDF này là ảnh chụp (scan) nên chưa sửa chữ được. Vẫn thêm chữ và hình lên trên được.')
+  }
+  tools()
+}
+async function save() {
+  if (!doc) return
+  cancelColor()
+  if (isPdf()) await finishTyping()
+  else if (!$('svgEdit').hidden) await svgDone()
+  const r = await ask(bke.save())
+  if (r?.ok) toast(r.first ? `Đã lưu. Bản gốc được giữ ở file "${r.original}".` : 'Đã lưu.')
+}
+$('open').onclick = $('openBig').onclick = () => open()
+$('save').onclick = save
+$('saveAs').onclick = async () => { if (isPdf()) await finishTyping(); const r = await ask(bke.saveAs()); if (r) { show(r); toast(`Đang sửa file mới "${r.name}".`) } }
+$('restore').onclick = async () => { const r = await ask(bke.restore()); if (r) { show(r); toast('Đã quay lại bản gốc.') } }
+for (const b of document.querySelectorAll('[data-export]')) b.onclick = async () => {
+  if (isPdf()) await finishTyping()
+  toast('Đang xuất file...')
+  const r = await ask(bke.exportAs(b.dataset.export, b.dataset.paper))
+  if (r) toast(`Đã xuất "${r.name}".`, { label: 'Mở xem', run: () => bke.openOutside(r.file) })
+  else if (r === null) $('toast').classList.remove('show')
+}
+for (const b of document.querySelectorAll('[data-menu]')) b.onclick = e => {
+  e.stopPropagation()
+  const m = b.parentElement, was = m.classList.contains('open')
+  closeMenus()
+  m.classList.toggle('open', !was)
+}
+const closeMenus = () => document.querySelectorAll('.menu.open').forEach(m => m.classList.remove('open'))
+document.addEventListener('click', closeMenus)
+window.addEventListener('blur', closeMenus)
+
+// ---- Đổi kiểu ----
+// Giữ con trỏ trong trang khi bấm nút trên thanh công cụ
+$('bar').addEventListener('mousedown', e => { if (e.target.closest('button') && !e.target.closest('[data-menu],.list')) e.preventDefault() })
+const style = s => (isPdf() ? pdfStyle(s) : agent({ cmd: 'style', style: s }))
+const setSize = v => { v = Math.round(Math.max(4, Math.min(300, v)) * 10) / 10; if (Number.isFinite(v)) style({ 'font-size': v + 'px' }) }
+$('font').onchange = e => style({ 'font-family': isPdf() ? e.target.value : `'${e.target.value}',sans-serif` })
+$('smaller').onclick = () => setSize(sel.size - (sel.size > 30 ? 2 : 1))
+$('bigger').onclick = () => setSize(sel.size + (sel.size >= 30 ? 2 : 1))
+$('size').onchange = e => setSize(parseFloat(e.target.value.replace(',', '.')))
+$('size').onkeydown = e => { if (e.key === 'Enter') e.target.blur() }
+$('bold').onclick = () => style({ 'font-weight': sel.bold ? '400' : '700' })
+$('italic').onclick = () => style({ 'font-style': sel.italic ? 'normal' : 'italic' })
+$('underline').onclick = () => style({ 'text-decoration': sel.underline ? 'none' : 'underline' })
+
+// ---- Bảng màu: xem trước ngay trên trang, bấm Chọn mới đổi thật ----
+const COLORS = ['#000000', '#404040', '#7f7f7f', '#bfbfbf', '#e6e6e6', '#f5f5f5', '#ffffff', '#f4f1ea',
+  '#a61b1b', '#c2410c', '#b7791f', '#3f7d20', '#0b5d57', '#0c5f94', '#4338a8', '#9d2463',
+  '#e5483f', '#f58a2c', '#f2c230', '#6cb33f', '#1fa79a', '#2f8fd8', '#7a6be0', '#e0559a',
+  '#fbe1de', '#fde8d3', '#fdf1c7', '#e3f4e1', '#d9f0ed', '#dcedfa', '#e8e5fb', '#fbe0ed']
+let pal = null
+const rgbOf = x => [1, 3, 5].map(i => parseInt(x.slice(i, i + 2), 16))
+function toHsv(x) {
+  const [r, g, b] = rgbOf(x).map(v => v / 255), mx = Math.max(r, g, b), d = mx - Math.min(r, g, b)
+  const t = !d ? 0 : mx === r ? ((g - b) / d + 6) % 6 : mx === g ? (b - r) / d + 2 : (r - g) / d + 4
+  return { h: t * 60, s: mx ? d / mx : 0, v: mx }
+}
+const fromHsv = ({ h, s, v }) => '#' + [5, 3, 1].map(n => { const k = (n + h / 60) % 6; return Math.round((v - v * s * Math.max(0, Math.min(k, 4 - k, 1))) * 255).toString(16).padStart(2, '0') }).join('')
+const swatches = (box, list) => box.replaceChildren(...list.map(c => {
+  const b = document.createElement('button')
+  b.style.setProperty('--s', c); b.dataset.c = c; b.title = c; b.setAttribute('aria-label', 'Màu ' + c)
+  b.onclick = () => setColor(c); b.ondblclick = () => { setColor(c); acceptColor() }
+  return b
+}))
+swatches($('swAll'), COLORS)
+async function openPalette(kind, button) {
+  if (pal?.kind === kind) return cancelColor()
+  cancelColor()
+  const now = kind === 'bg' ? sel.bg : sel.color
+  const p = pal = { kind, value: now || null, live: null }
+  $('palName').textContent = kind === 'bg' ? 'Màu nền' : 'Màu chữ'
+  $('colorNone').hidden = kind !== 'bg'
+  $('palUsed').hidden = true; $('palMore').open = false
+  $('palette').hidden = false
+  const r = button.getBoundingClientRect()
+  $('palette').style.left = Math.max(8, Math.min(r.left, innerWidth - 332)) + 'px'
+  $('palette').style.top = r.bottom + 6 + 'px'
+  $('palette').style.maxHeight = innerHeight - r.bottom - 14 + 'px'; $('palette').style.overflow = 'auto'
+  paintPalette(toHsv(now || '#f2c230'))
+  $('palette').focus()
+  const used = isPdf() ? [...new Set([...pdf.views.values()].flatMap(v => v.texts.map(t => t.color)))] : (await agent({ cmd: 'colors' }))?.colors || []
+  if (pal !== p || !used.length) return
+  swatches($('swUsed'), used.slice(0, 8)); $('palUsed').hidden = false
+  paintPalette()
+}
+function paintPalette(hsv) {
+  if (hsv) pal.hsv = hsv
+  const v = pal.value, { h, s, v: l } = pal.hsv
+  $('palette').style.setProperty('--h', h)
+  $('hue').value = h
+  $('sv').firstElementChild.style.cssText = `left:${s * 100}%;top:${(1 - l) * 100}%`
+  if (document.activeElement !== $('hex')) $('hex').value = v && v !== 'transparent' ? v : ''
+  $('palNow').style.background = v === 'transparent' || !v ? 'repeating-conic-gradient(#ccc 0 25%,#fff 0 50%) 0 0/14px 14px' : v
+  for (const b of $('palette').querySelectorAll('[data-c]')) b.classList.toggle('on', b.dataset.c === v)
+  $('colorNone').classList.toggle('on', v === 'transparent')
+}
+function setColor(c, hsv) {
+  if (!pal) return
+  pal.value = c; pal.touched = true
+  paintPalette(hsv || (c === 'transparent' ? null : toHsv(c)))
+  showColor()
+}
+// Gửi lần lượt, chỉ giữ màu mới nhất khi kéo nhanh
+async function showColor() {
+  const p = pal
+  if (isPdf()) { if (pdf.typing) pdf.typing.el.style.color = p.value; return }
+  if (p.busy) return
+  p.busy = true
+  while (pal === p && p.live !== p.value) { p.live = p.value; await agent({ cmd: 'preview', style: { [p.kind === 'bg' ? 'background' : 'color']: p.live } }) }
+  p.busy = false
+}
+function closePalette() { pal = null; $('palette').hidden = true }
+function cancelColor() {
+  if (!pal) return
+  const p = pal
+  closePalette()
+  if (isPdf()) { if (pdf.typing) pdf.typing.el.style.color = pdf.typing.o.color } else if (p.touched) agent({ cmd: 'preview' })
+}
+async function acceptColor() {
+  if (!pal) return
+  const { kind, value, touched } = pal
+  closePalette()
+  if (touched && value) await style(kind === 'bg' ? { background: value } : { color: value })
+}
+$('color').onclick = e => { e.stopPropagation(); closeMenus(); openPalette('color', $('color')) }
+$('bg').onclick = e => { e.stopPropagation(); closeMenus(); openPalette('bg', $('bg')) }
+$('colorOk').onclick = acceptColor
+$('colorCancel').onclick = cancelColor
+$('colorNone').onclick = () => setColor('transparent')
+$('hue').oninput = e => { const h = { ...pal.hsv, h: +e.target.value }; if (h.s < 0.05) h.s = 0.8; if (h.v < 0.15) h.v = 0.8; setColor(fromHsv(h), h) }
+$('hex').oninput = e => { const v = '#' + e.target.value.trim().replace('#', '').toLowerCase(); if (/^#[0-9a-f]{6}$/.test(v)) setColor(v) }
+$('sv').onpointerdown = e => { e.preventDefault(); $('sv').setPointerCapture(e.pointerId); svMove(e); $('sv').onpointermove = svMove }
+$('sv').onpointerup = () => { $('sv').onpointermove = null }
+function svMove(e) {
+  const r = $('sv').getBoundingClientRect(), lim = v => Math.max(0, Math.min(1, v))
+  const h = { h: pal.hsv.h, s: lim((e.clientX - r.left) / r.width), v: 1 - lim((e.clientY - r.top) / r.height) }
+  setColor(fromHsv(h), h)
+}
+// Bấm nút trong bảng không làm mất chỗ chữ đang bôi đen
+$('palette').addEventListener('mousedown', e => { if (!e.target.closest('input')) e.preventDefault() })
+$('palette').addEventListener('click', e => e.stopPropagation())
+$('palette').addEventListener('keydown', e => {
+  if (e.key === 'Enter' && !e.target.closest('button,summary')) acceptColor()
+  else if (e.key === 'Escape') { e.stopPropagation(); cancelColor() }
+})
+document.addEventListener('click', cancelColor)
+
+for (const a of ['left', 'center', 'right']) $(a).onclick = () => style({ 'text-align': a })
+
+const RUN = { up: { op: 'move', dir: -1 }, down: { op: 'move', dir: 1 }, duplicate: { op: 'duplicate' }, remove: { op: 'remove' } }
+for (const b of document.querySelectorAll('[data-run]')) b.onclick = () => {
+  if (isPdf()) return removePdf()
+  agent(b.dataset.run === 'parent' ? { cmd: 'parent' } : { cmd: 'run', op: RUN[b.dataset.run] })
+}
+const svgDone = async () => { $('svgEdit').hidden = true; if (sel?.kind === 'svgtext' && $('svgText').value !== sel.text) await agent({ cmd: 'run', op: { op: 'text', text: $('svgText').value } }) }
+$('svgOk').onclick = svgDone
+$('svgText').onkeydown = e => { if (e.key === 'Enter') svgDone(); else if (e.key === 'Escape') $('svgEdit').hidden = true }
+
+// ---- Hình ----
+// Thu nhỏ hình quá lớn; PDF chỉ nhận PNG và JPEG nên đổi các loại khác
+async function prepare({ mime, data }, onlyBasic) {
+  const url = URL.createObjectURL(new Blob([data], { type: mime })), im = new Image()
+  try {
+    im.src = url
+    try { await im.decode() } catch { throw new Error('Không đọc được hình này') }
+    const w = im.naturalWidth || 800, h = im.naturalHeight || 600, k = Math.min(1, 2200 / Math.max(w, h))
+    const keep = k === 1 && (onlyBasic ? /png|jpeg/.test(mime) : true)
+    if (keep) return { mime, data: new Uint8Array(data), width: w }
+    const c = Object.assign(document.createElement('canvas'), { width: Math.round(w * k), height: Math.round(h * k) })
+    c.getContext('2d').drawImage(im, 0, 0, c.width, c.height)
+    const out = mime === 'image/jpeg' ? 'image/jpeg' : 'image/png'
+    const b = await new Promise(r => c.toBlob(r, out, 0.9))
+    return { mime: out, data: new Uint8Array(await b.arrayBuffer()), width: c.width }
+  } finally { URL.revokeObjectURL(url) }
+}
+const dataUrl = i => new Promise(r => { const f = new FileReader(); f.onload = () => r(f.result); f.readAsDataURL(new Blob([i.data], { type: i.mime })) })
+async function useImage(raw) {
+  if (!doc || mode !== 'edit') return
+  try {
+    const i = await prepare(raw, isPdf())
+    if (isPdf()) return pdfImage(i)
+    if (!sel?.id) return toast('Hãy bấm vào hình muốn thay, hoặc bấm vào chỗ muốn chèn hình trước.')
+    await agent({ cmd: 'image', src: await dataUrl(i), width: i.width })
+  } catch (e) { toast(e.message) }
+}
+$('image').onclick = async () => {
+  if (!isPdf() && !sel?.id) return toast('Hãy bấm vào chỗ muốn chèn hình trước.')
+  const r = await ask(bke.pickImage())
+  if (r) useImage(r)
+}
+$('addText').onclick = async () => {
+  if (isPdf()) { await finishTyping(); pickPdf(null); setPlacing(true); return }
+  if (!sel?.id) return toast('Hãy bấm vào chỗ muốn thêm chữ trước. Chữ mới sẽ nằm ngay dưới.')
+  agent({ cmd: 'addText' })
+}
+
+// ---- Chế độ ----
+async function setMode(m) {
+  if (!doc) return
+  if (isPdf()) { await finishTyping(); pickPdf(null); setPlacing(false); $('pdf').classList.toggle('preview', m === 'preview') } else await agent({ cmd: 'mode', mode: m })
+  mode = m; sel = null
+  $('svgEdit').hidden = true
+  tools()
+}
+const viewing = () => document.body.classList.contains('viewing')
+function device(phone) {
+  document.body.classList.toggle('phone', phone)
+  for (const [b, on] of [['pc', !phone], ['phone', phone]]) { $(b).classList.toggle('on', on); $(b).setAttribute('aria-pressed', on) }
+}
+async function view(on) {
+  cancelColor()
+  if (!doc || on === viewing()) return
+  if (on && !$('svgEdit').hidden) await svgDone()
+  await setMode(on ? 'preview' : 'edit')
+  device(false)
+  $('toast').classList.remove('show')
+  $('devices').hidden = isPdf() // trang PDF không đổi theo màn hình
+  document.body.classList.toggle('viewing', on)
+  await bke.fullscreen(on)
+  if (on && !isPdf()) $('frame').focus()
+  if (isPdf()) setTimeout(layoutPdf, 250)
+}
+$('view').onclick = () => view(true)
+$('back').onclick = () => view(false)
+$('pc').onclick = () => { device(false); $('frame').focus() }
+$('phone').onclick = () => { device(true); $('frame').focus() }
+
+const undo = async () => { if (isPdf()) { await finishTyping(); pdfRun('undo') } else agent({ cmd: 'undo' }) }
+const redo = async () => { if (isPdf()) { await finishTyping(); pdfRun('redo') } else agent({ cmd: 'redo' }) }
+$('undo').onclick = undo; $('redo').onclick = redo
+
+function key(k, shift) {
+  if (k === 's') save()
+  else if (k === 'o') open()
+  else if (k === 'f5' || k === 'f11') view(!viewing())
+  else if (k === 'escape') view(false)
+  else if (!doc || mode !== 'edit') return
+  else if (k === 'z' && !shift) undo()
+  else if (k === 'y' || k === 'z') redo()
+  else if (k === 'b') $('bold').click()
+  else if (k === 'i') $('italic').click()
+  else if (k === 'u') $('underline').click()
+}
+window.addEventListener('keydown', e => {
+  const k = e.key.toLowerCase(), typing = e.target.isContentEditable || e.target.tagName === 'INPUT'
+  if (k === 'escape' && pal) return cancelColor()
+  if (e.ctrlKey && ['s', 'o'].includes(k)) { e.preventDefault(); key(k) }
+  else if (e.ctrlKey && ['z', 'y'].includes(k) && !typing) { e.preventDefault(); key(k, e.shiftKey) }
+  else if (e.ctrlKey && ['b', 'i'].includes(k) && sel?.id != null) { e.preventDefault(); key(k) }
+  else if (k === 'f5' || k === 'f11') { e.preventDefault(); key(k) }
+  else if (k === 'escape') { if (viewing()) view(false); else if (pdf.placing) setPlacing(false); else if (pdf.typing) finishTyping(); else if (isPdf()) pickPdf(null) }
+  else if (k === 'delete' && !typing && isPdf() && sel) removePdf()
+})
+window.addEventListener('paste', async e => {
+  const f = [...e.clipboardData.files].find(x => x.type.startsWith('image/'))
+  if (f) { e.preventDefault(); useImage({ mime: f.type, data: await f.arrayBuffer() }) }
+})
+window.addEventListener('dragover', e => { e.preventDefault(); document.body.classList.add('drop') })
+window.addEventListener('dragleave', e => { if (!e.relatedTarget) document.body.classList.remove('drop') })
+window.addEventListener('drop', e => {
+  e.preventDefault()
+  document.body.classList.remove('drop')
+  const f = e.dataTransfer.files[0]
+  if (f) open(bke.pathOf(f))
+})
+
+// ---- PDF ----
+const PT = 96 / 72
+const scale = i => {
+  if (!viewing()) return PT * pdf.zoom
+  const p = pdf.pages[i], w = $('pdf').clientWidth - 40, h = $('pdf').clientHeight - 36
+  // Trang ngang hiện trọn một màn hình, trang dọc hiện đủ rộng để đọc
+  return p.w > p.h ? Math.min(w / p.w, h / p.h) : Math.min(w, 1000) / p.w
+}
+const watcher = new IntersectionObserver(list => {
+  for (const x of list) {
+    x.target.near = x.isIntersecting
+    if (x.isIntersecting) draw(+x.target.dataset.i)
+  }
+}, { root: $('pdf'), rootMargin: '600px' })
+
+function openPdf(info) {
+  Object.assign(pdf, { pages: info.pages, views: new Map(), sel: null, typing: null, rev: info.rev })
+  setPlacing(false)
+  $('pdf').classList.remove('preview')
+  watcher.disconnect()
+  $('pdf').replaceChildren(...info.pages.map((_, i) => {
+    const d = document.createElement('div')
+    d.className = 'page'; d.dataset.i = i
+    d.append(Object.assign(new Image(), { alt: 'Trang ' + (i + 1) }))
+    d.addEventListener('pointerdown', e => pageDown(e, i))
+    return d
+  }))
+  const fit = ($('pdf').clientWidth - 60) / (Math.max(...info.pages.map(p => p.w)) * PT)
+  pdf.zoom = Math.max(0.4, Math.min(1.4, Math.floor(fit * 10) / 10))
+  $('pdf').scrollTop = 0
+  layoutPdf()
+  for (const d of $('pdf').children) watcher.observe(d)
+}
+const pageEl = i => $('pdf').children[i]
+function layoutPdf() {
+  for (const [i, p] of pdf.pages.entries()) { const d = pageEl(i); d.style.width = p.w * scale(i) + 'px'; d.style.height = p.h * scale(i) + 'px'; d.done = null; if (d.near) draw(i) }
+  tools()
+}
+async function draw(i) {
+  const d = pageEl(i), k = scale(i), want = pdf.rev + '@' + k
+  if (d.done === want) return pdf.views.get(i)
+  d.done = want
+  const v = await ask(bke.pdfPage(i, k * devicePixelRatio))
+  if (!v || d.done !== want || !d.isConnected) return
+  pdf.views.set(i, v)
+  const im = d.querySelector('img'), old = im.src
+  im.src = URL.createObjectURL(new Blob([v.png], { type: 'image/png' }))
+  im.decode().catch(() => {}).then(() => { if (old) URL.revokeObjectURL(old) })
+  d.querySelectorAll('.hit').forEach(x => x.remove())
+  const hit = (o, kind) => {
+    const h = document.createElement('div')
+    h.className = 'hit ' + (kind === 'image' ? 'img' : '')
+    h.dataset.n = o.n
+    h.style.cssText = `left:${o.box[0] * k - 2}px;top:${o.box[1] * k - 2}px;width:${(o.box[2] - o.box[0]) * k + 4}px;height:${(o.box[3] - o.box[1]) * k + 4}px`
+    h.addEventListener('pointerdown', e => { e.stopPropagation(); e.preventDefault(); kind === 'image' ? grabImage(e, i, o, h) : typeAt(i, o, e) })
+    d.append(h)
+    return h
+  }
+  const area = o => (o.box[2] - o.box[0]) * (o.box[3] - o.box[1])
+  for (const o of [...v.images].sort((a, b) => area(b) - area(a))) {
+    const h = hit(o, 'image')
+    if (pdf.sel?.kind === 'image' && pdf.sel.i === i && pdf.sel.o.n === o.n) markImage(h)
+  }
+  for (const o of v.texts) hit(o, 'text')
+  return v
+}
+function markImage(h) {
+  h.classList.add('on')
+  h.append(Object.assign(document.createElement('div'), { className: 'grip' }))
+}
+function pickPdf(s) {
+  closePalette()
+  document.querySelectorAll('.hit.on').forEach(h => { h.classList.remove('on'); h.querySelector('.grip')?.remove() })
+  pdf.sel = s
+  const o = s?.o
+  sel = !s ? null : s.kind === 'image' ? { id: o.n, kind: 'image' }
+    : { id: o.n, kind: 'text', font: o.family, size: o.size / 0.75, bold: o.bold, italic: o.italic, color: o.color, align: o.align }
+  tools()
+}
+
+// Chạy một lệnh rồi vẽ lại; trả về kết quả của lệnh
+async function pdfRun(name, ...a) {
+  const r = await ask(bke.pdfOp(name, ...a))
+  if (!r || r.empty) return r
+  pdf.rev = r.rev
+  pdf.views.clear()
+  if (name === 'undo' || name === 'redo') pickPdf(null)
+  await Promise.all([...$('pdf').children].map((d, i) => (d.near ? draw(i) : null)))
+  return r
+}
+function setPlacing(on) { pdf.placing = on; $('pdf').classList.toggle('placing', on); tools() }
+
+const point = (e, i) => { const r = pageEl(i).getBoundingClientRect(); return [(e.clientX - r.left) / scale(i), (e.clientY - r.top) / scale(i)] }
+async function pageDown(e, i) {
+  if (mode !== 'edit' || e.target.closest('.typing,.mover')) return
+  const at = point(e, i), placing = pdf.placing
+  await finishTyping()
+  pickPdf(null)
+  if (!placing) return
+  setPlacing(false)
+  const r = await pdfRun('addText', i, at[0], at[1], 'Gõ chữ vào đây')
+  if (r) { const o = findNear(i, r.near); if (o) { await typeAt(i, o); getSelection().selectAllChildren(pdf.typing.el) } }
+}
+const findNear = (i, p) => p && pdf.views.get(i)?.texts.map(o => [Math.hypot(o.box[0] - p[0], o.box[1] - p[1]), o]).sort((a, b) => a[0] - b[0])[0]?.[1]
+
+async function typeAt(i, o, e) {
+  if (mode !== 'edit') return
+  const at = e && [e.clientX, e.clientY]
+  if (pdf.typing) {
+    const p = [o.box[0], o.box[1]]
+    await finishTyping()
+    o = findNear(i, p) || o
+  }
+  if (o.old) toast('Đoạn này dùng font tiếng Việt kiểu cũ nên chữ có thể hiện sai. Hãy xóa và gõ lại cả đoạn.')
+  const k = scale(i), el = document.createElement('div'), light = parseInt(o.color.slice(1, 3), 16) * 0.3 + parseInt(o.color.slice(3, 5), 16) * 0.59 + parseInt(o.color.slice(5), 16) * 0.11 > 150
+  el.className = 'typing'; el.contentEditable = 'plaintext-only'; el.spellcheck = false
+  el.textContent = o.text
+  const lead = (o.multi ? o.leading : o.size * 1.35) * k, top = o.multi ? o.box[1] * k : ((o.box[1] + o.box[3]) / 2) * k - lead / 2
+  el.style.cssText = `left:${o.box[0] * k - 2}px;top:${top}px;font:${o.italic ? 'italic ' : ''}${o.bold ? 700 : 400} ${o.size * k}px/${lead}px "${o.family}","Segoe UI",sans-serif;color:${o.color};background:${light ? '#31403e' : '#fff'};text-align:${o.align};` +
+    (o.multi ? `width:${(o.box[2] - o.box[0]) * k + 8}px` : `max-width:${(pdf.pages[i].w - o.box[0] - 8) * k}px;min-width:${(o.box[2] - o.box[0]) * k + 4}px`)
+  const mover = document.createElement('div')
+  mover.className = 'mover'; mover.title = 'Kéo để dời khung chữ'
+  mover.innerHTML = '<svg viewBox="0 0 24 24"><path d="M12 3v18M3 12h18M9 6l3-3 3 3M9 18l3 3 3-3M6 9l-3 3 3 3M18 9l3 3-3 3"/></svg>'
+  pageEl(i).append(el, mover)
+  mover.style.left = el.offsetLeft - 2 + 'px'
+  mover.style.top = (el.offsetTop >= 30 ? el.offsetTop - 30 : el.offsetTop + el.offsetHeight + 2) + 'px'
+  mover.addEventListener('pointerdown', ev => grabText(ev, mover))
+  pdf.typing = { el, mover, i, o, text: o.text }
+  pickPdf({ kind: 'text', i, o })
+  el.addEventListener('input', () => bke.typing(true))
+  el.addEventListener('keydown', ev => { if (ev.key === 'Enter' && !ev.shiftKey) { ev.preventDefault(); finishTyping().then(() => pickPdf(null)) } })
+  el.focus({ preventScroll: true })
+  const r = at && document.caretRangeFromPoint(...at), s = getSelection()
+  if (r && el.contains(r.startContainer)) { s.removeAllRanges(); s.addRange(r) } else { s.selectAllChildren(el); s.collapseToEnd() }
+}
+function tell(r) {
+  if (!r) return
+  if (r.overflow) toast('Chữ dài hơn chỗ trống nên có thể đè lên phần khác. Hãy bớt chữ hoặc giảm cỡ chữ.')
+  else if (r.missing?.length) toast(`Máy không có font "${r.missing[0]}" nên đã dùng font gần giống.`)
+}
+const dropTyping = t => { t?.el.remove(); t?.mover.remove() }
+function grabText(e, mover) {
+  e.preventDefault(); e.stopPropagation()
+  const { el, i, o, text } = pdf.typing, k = scale(i), x0 = e.clientX, y0 = e.clientY, p = pdf.pages[i]
+  let dx = 0, dy = 0
+  mover.setPointerCapture(e.pointerId)
+  mover.onpointermove = m => {
+    // Không cho kéo ra ngoài trang
+    const keep = (v, lo, hi) => Math.max(Math.min(lo, hi), Math.min(Math.max(lo, hi), v))
+    dx = keep((m.clientX - x0) / k, -o.box[0], p.w - o.box[2]); dy = keep((m.clientY - y0) / k, -o.box[1], p.h - o.box[3])
+    el.style.transform = mover.style.transform = `translate(${dx * k}px,${dy * k}px)`
+  }
+  mover.onpointerup = async () => {
+    mover.onpointermove = mover.onpointerup = null
+    if (Math.hypot(dx, dy) * k < 2) return
+    const now = el.innerText.replace(/\n$/, ''), t = pdf.typing
+    pdf.typing = null
+    const r = now === text ? await pdfRun('moveText', i, o.n, dx, dy, pdf.rev) : await pdfRun('editText', i, o.n, { text: now, dx, dy, rev: pdf.rev })
+    dropTyping(t)
+    tell(r)
+    const n = r && findNear(i, r.near)
+    if (n) await typeAt(i, n); else pickPdf(null)
+  }
+}
+let finishing = null
+function finishTyping() {
+  if (finishing) return finishing
+  if (!pdf.typing) return Promise.resolve()
+  const t = pdf.typing, { el, i, o, text } = t, now = el.innerText.replace(/\n$/, '')
+  pdf.typing = null
+  finishing = (async () => {
+    if (now === text) bke.typing(false)
+    else {
+      const r = await pdfRun('editText', i, o.n, { text: now, rev: pdf.rev })
+      tell(r)
+      const n = r && findNear(i, r.near)
+      pickPdf(n ? { kind: 'text', i, o: n } : null)
+    }
+    dropTyping(t)
+  })().finally(() => { finishing = null })
+  return finishing
+}
+async function pdfStyle(s) {
+  if (pdf.sel?.kind !== 'text') return
+  const { i } = pdf.sel, t = pdf.typing, el = t?.el, text = el ? el.innerText.replace(/\n$/, '') : pdf.sel.o.text, st = {}
+  if (s['font-size']) st.size = parseFloat(s['font-size']) * 0.75
+  if (s['font-family']) st.family = s['font-family']
+  if (s['font-weight']) st.bold = +s['font-weight'] >= 600
+  if (s['font-style']) st.italic = s['font-style'] === 'italic'
+  if (s.color) st.color = s.color
+  pdf.typing = null
+  const r = await pdfRun('editText', i, pdf.sel.o.n, { text, style: st, align: s['text-align'], rev: pdf.rev })
+  dropTyping(t)
+  tell(r)
+  const o = r && findNear(i, r.near)
+  pickPdf(o ? { kind: 'text', i, o: s['text-align'] ? { ...o, align: s['text-align'] } : o } : null)
+}
+async function removePdf() {
+  const s = pdf.sel
+  if (!s) return
+  dropTyping(pdf.typing); pdf.typing = null
+  if (s.kind === 'image') await pdfRun('removeImage', s.i, s.o.n, pdf.rev)
+  else await pdfRun('editText', s.i, s.o.n, { text: '', rev: pdf.rev })
+  pickPdf(null)
+}
+const imageAt = (i, box) => pdf.views.get(i)?.images.map(o => [o.box.reduce((a, v, k) => a + Math.abs(v - box[k]), 0), o]).sort((a, b) => a[0] - b[0])[0]?.[1]
+function selectImage(i, box) {
+  const o = box && imageAt(i, box)
+  if (!o) return pickPdf(null)
+  pickPdf({ kind: 'image', i, o })
+  const h = pageEl(i).querySelector(`.hit.img[data-n="${o.n}"]`)
+  if (h && !h.classList.contains('on')) markImage(h)
+}
+async function grabImage(e, i, o, h) {
+  if (mode !== 'edit') return
+  const grip = e.target.classList.contains('grip'), x0 = e.clientX, y0 = e.clientY, k = scale(i)
+  h.setPointerCapture(e.pointerId)
+  const typing = !!pdf.typing
+  let box = null
+  if (!typing) selectImage(i, o.box)
+  h.onpointermove = m => {
+    const dx = (m.clientX - x0) / k, dy = (m.clientY - y0) / k
+    if (!box && Math.hypot(dx, dy) * k < 4) return
+    const b = o.box, w = b[2] - b[0], t = b[3] - b[1]
+    if (grip) { const nw = Math.max(12, w + dx); box = [b[0], b[1], b[0] + nw, b[1] + (nw * t) / w] } else box = [b[0] + dx, b[1] + dy, b[2] + dx, b[3] + dy]
+    Object.assign(h.style, { left: box[0] * k - 2 + 'px', top: box[1] * k - 2 + 'px', width: (box[2] - box[0]) * k + 4 + 'px', height: (box[3] - box[1]) * k + 4 + 'px' })
+  }
+  h.onpointerup = async () => {
+    h.onpointermove = h.onpointerup = null
+    if (typing) { await finishTyping(); selectImage(i, o.box); return }
+    if (box && (await pdfRun('placeImage', i, o.n, box, pdf.rev))) selectImage(i, box)
+  }
+}
+async function pdfImage(img) {
+  await finishTyping()
+  if (pdf.sel?.kind === 'image') {
+    const { i, o } = pdf.sel
+    if (await pdfRun('replaceImage', i, o.n, img.data, pdf.rev)) selectImage(i, o.box)
+    return
+  }
+  // Đặt vào giữa phần trang đang nhìn thấy
+  const v = $('pdf').getBoundingClientRect(), mid = v.top + v.height / 2
+  const i = Math.max(0, [...$('pdf').children].findIndex(d => d.getBoundingClientRect().bottom > mid)), r = pageEl(i).getBoundingClientRect()
+  const y = (mid - r.top) / scale(i) - 80, x = pdf.pages[i].w * 0.3
+  const done = await pdfRun('addImage', i, x, y, img.data)
+  if (done) selectImage(i, done.box)
+}
+const zoomTo = async z => { await finishTyping(); pdf.zoom = Math.max(0.3, Math.min(3, Math.round(z * 10) / 10)); layoutPdf() }
+$('zoomIn').onclick = () => zoomTo(pdf.zoom + 0.1)
+$('zoomOut').onclick = () => zoomTo(pdf.zoom - 0.1)
+$('pdf').addEventListener('wheel', e => { if (e.ctrlKey) { e.preventDefault(); zoomTo(pdf.zoom + (e.deltaY < 0 ? 0.1 : -0.1)) } }, { passive: false })
+
+// ---- Bản mới ----
+function showUpdate(u) {
+  $('update').hidden = u.state !== 'ready'
+  $('update').textContent = 'Có bản mới, bấm để cập nhật'
+  $('update').title = `Cài bản ${u.version}. App sẽ tự mở lại.`
+}
+bke.onUpdate(showUpdate)
+$('update').onclick = async () => {
+  cancelColor()
+  if (isPdf()) await finishTyping()
+  else if (doc) await agent({ cmd: 'commit' })
+  await ask(bke.installUpdate())
+}
+$('checkUpdate').onclick = async () => { toast('Đang kiểm tra...'); const r = await ask(bke.checkUpdate()); if (r) toast(r.text) }
+
+// ---- Khởi động ----
+const first = await bke.ready()
+$('version').firstElementChild.textContent = 'Phiên bản ' + first.version
+showUpdate(first.update)
+$('font').replaceChildren(...first.fonts.map(f => Object.assign(new Option(f, f), { style: `font-family:"${f}"` })))
+$('font').value = ''
+tools()
+if (first.file) open(first.file)

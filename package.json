@@ -1,0 +1,82 @@
+{
+  "name": "bke-sua-tai-lieu",
+  "productName": "BKE Sua Tai Lieu",
+  "version": "0.3.0",
+  "description": "Sửa file HTML và PDF dễ như Word",
+  "author": "BKE",
+  "license": "AGPL-3.0-or-later",
+  "type": "module",
+  "main": "src/main.mjs",
+  "scripts": {
+    "start": "electron .",
+    "test": "node --test \"test/*.test.mjs\"",
+    "e2e": "node test/e2e/run.mjs",
+    "dist": "electron-builder --win nsis",
+    "phat-hanh": "node scripts/phat-hanh.mjs"
+  },
+  "dependencies": {
+    "electron-updater": "^6.8.11",
+    "mupdf": "^1.28.6",
+    "parse5": "^8.1.1"
+  },
+  "devDependencies": {
+    "electron": "^45.8.2",
+    "electron-builder": "^26.18.0",
+    "playwright-core": "^1.66.1"
+  },
+  "build": {
+    "appId": "vn.bke.suatailieu",
+    "productName": "BKE Sua Tai Lieu",
+    "directories": {
+      "output": "dist"
+    },
+    "files": [
+      "src/**/*",
+      "package.json",
+      "LICENSE.txt"
+    ],
+    "electronLanguages": [
+      "vi",
+      "en-US"
+    ],
+    "win": {
+      "target": [
+        "nsis"
+      ],
+      "icon": "build/icon.png"
+    },
+    "nsis": {
+      "oneClick": true,
+      "perMachine": false,
+      "shortcutName": "BKE Sửa Tài Liệu",
+      "artifactName": "Cai-dat-BKE-Sua-Tai-Lieu-${version}.${ext}",
+      "createDesktopShortcut": true,
+      "runAfterFinish": true
+    },
+    "fileAssociations": [
+      {
+        "ext": [
+          "html",
+          "htm"
+        ],
+        "name": "Trang HTML",
+        "role": "Editor"
+      },
+      {
+        "ext": "pdf",
+        "name": "Tài liệu PDF",
+        "role": "Editor"
+      }
+    ],
+    "publish": {
+      "provider": "github",
+      "owner": "ethanvummo-pixel",
+      "repo": "bke-sua-tai-lieu",
+      "releaseType": "release"
+    }
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/ethanvummo-pixel/bke-sua-tai-lieu.git"
+  }
+}

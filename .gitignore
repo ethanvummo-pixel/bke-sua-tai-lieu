@@ -1,0 +1,4 @@
+node_modules/
+dist/
+# Bài thử dùng tài liệu nội bộ, chỉ giữ trên máy
+test/

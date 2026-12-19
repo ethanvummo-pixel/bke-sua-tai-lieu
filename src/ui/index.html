@@ -1,0 +1,105 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' blob: data:; style-src 'self' 'unsafe-inline'; frame-src bke-doc:">
+<title>BKE Sửa Tài Liệu</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header id="bar">
+ <div class="row">
+  <div class="grp">
+    <button id="open" title="Mở file (Ctrl + O)"><svg viewBox="0 0 24 24"><path d="M3 19V6a1 1 0 0 1 1-1h5l2 3h8a1 1 0 0 1 1 1v2M3 19l3-8h16l-3 8z"/></svg>Mở</button>
+    <button id="save" class="main" title="Lưu (Ctrl + S)" disabled><svg viewBox="0 0 24 24"><path d="M5 4h11l4 4v11a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1zM8 4v5h7V4M8 20v-6h8v6"/></svg>Lưu</button>
+    <div class="menu"><button data-menu title="Lựa chọn khác khi lưu" aria-label="Lựa chọn khác khi lưu" class="doc">▾</button>
+      <div class="list"><button id="saveAs">Lưu thành file mới</button><button id="restore">Quay lại bản gốc</button></div></div>
+  </div>
+  <div class="grp">
+    <button id="undo" class="ico" title="Hoàn tác (Ctrl + Z)" aria-label="Hoàn tác" disabled><svg viewBox="0 0 24 24"><path d="M9 14 4 9l5-5M4 9h10a6 6 0 0 1 0 12h-3"/></svg></button>
+    <button id="redo" class="ico" title="Làm lại (Ctrl + Y)" aria-label="Làm lại" disabled><svg viewBox="0 0 24 24"><path d="m15 14 5-5-5-5M20 9H10a6 6 0 0 0 0 12h3"/></svg></button>
+  </div>
+  <span id="name"></span>
+  <div class="gap"></div>
+  <button id="update" hidden></button>
+  <div class="grp">
+    <button id="view" class="doc main" title="Xem tài liệu như người nhận sẽ thấy (F5)" disabled><svg viewBox="0 0 24 24"><path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>Xem</button>
+    <div class="menu right"><button data-menu class="doc" id="export" disabled><svg viewBox="0 0 24 24"><path d="M12 15V3M8 7l4-4 4 4M5 12v8h14v-8"/></svg>Xuất ▾</button>
+      <div class="list">
+        <button data-export="pdf" data-paper="doc" data-for="html">PDF, giấy A4 dọc</button>
+        <button data-export="pdf" data-paper="ngang" data-for="html">PDF, giấy A4 ngang</button>
+        <button data-export="pdf" data-paper="slide" data-for="html">PDF, khổ slide 16:9</button>
+        <button data-export="pdf" data-for="pdf">File PDF</button>
+        <button data-export="html">File HTML</button>
+      </div></div>
+  </div>
+ </div>
+ <div class="row" id="tools" hidden>
+  <div class="grp fmt" hidden>
+    <select id="font" title="Font chữ" aria-label="Font chữ" disabled></select>
+    <button id="smaller" class="ico" title="Chữ nhỏ lại" aria-label="Chữ nhỏ lại" disabled>−</button>
+    <input id="size" inputmode="decimal" title="Cỡ chữ" aria-label="Cỡ chữ" disabled>
+    <button id="bigger" class="ico" title="Chữ to ra" aria-label="Chữ to ra" disabled>+</button>
+    <button id="bold" class="ico" title="Đậm (Ctrl + B)" aria-label="Đậm" disabled><b>B</b></button>
+    <button id="italic" class="ico" title="Nghiêng (Ctrl + I)" aria-label="Nghiêng" disabled><i>I</i></button>
+    <button id="underline" class="ico" title="Gạch chân (Ctrl + U)" aria-label="Gạch chân" disabled><u>U</u></button>
+    <button id="color" class="color" title="Màu chữ" aria-label="Màu chữ" disabled>A</button>
+    <button id="bg" class="color fill" title="Màu nền của khối" aria-label="Màu nền" disabled>Nền</button>
+    <button id="left" class="ico" title="Căn trái" aria-label="Căn trái" disabled><svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h10M4 18h13"/></svg></button>
+    <button id="center" class="ico" title="Căn giữa" aria-label="Căn giữa" disabled><svg viewBox="0 0 24 24"><path d="M4 6h16M7 12h10M5 18h14"/></svg></button>
+    <button id="right" class="ico" title="Căn phải" aria-label="Căn phải" disabled><svg viewBox="0 0 24 24"><path d="M4 6h16M10 12h10M7 18h13"/></svg></button>
+  </div>
+  <span id="hint"></span>
+  <div class="grp">
+    <button id="image" class="doc" disabled><svg viewBox="0 0 24 24"><path d="M3 5h18v14H3zM3 16l5-5 4 4 3-3 6 5"/></svg><span>Chèn hình</span></button>
+    <button id="addText" class="doc" disabled><svg viewBox="0 0 24 24"><path d="M5 5h14M12 5v14M9 19h6"/></svg>Thêm chữ</button>
+    <div class="menu" id="block" hidden><button data-menu id="blockBtn" title="Đổi chỗ, nhân đôi khối đang chọn">Khối ▾</button>
+      <div class="list">
+        <button data-run="up">Đưa lên trên</button>
+        <button data-run="down">Đưa xuống dưới</button>
+        <button data-run="duplicate">Nhân đôi</button>
+        <button data-run="parent">Chọn khung lớn hơn</button>
+      </div></div>
+    <button data-run="remove" id="remove" class="danger" title="Xóa (Delete)" hidden>Xóa</button>
+  </div>
+  <div class="gap"></div>
+  <span id="zoomBox" hidden><button id="zoomOut" class="ico" title="Thu nhỏ trang" aria-label="Thu nhỏ trang">−</button><span id="zoom">100%</span><button id="zoomIn" class="ico" title="Phóng to trang" aria-label="Phóng to trang">+</button></span>
+ </div>
+</header>
+
+<nav id="viewbar" aria-label="Đang xem">
+  <button id="back" class="main" title="Quay lại sửa (Esc)"><svg viewBox="0 0 24 24"><path d="M20 12H4M10 6l-6 6 6 6"/></svg>Quay lại sửa</button>
+  <div class="gap"></div>
+  <div class="grp" id="devices">
+    <button id="pc" class="on" aria-pressed="true"><svg viewBox="0 0 24 24"><path d="M3 4h18v12H3zM8 20h8M12 16v4"/></svg>Máy tính</button>
+    <button id="phone" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="M7 2h10v20H7zM11 18h2"/></svg>Điện thoại</button>
+  </div>
+</nav>
+
+<main>
+  <section id="empty">
+    <h1>Sửa file HTML và PDF dễ như Word</h1>
+    <p>Bấm nút bên dưới, hoặc kéo file từ thư mục thả vào đây.</p>
+    <button id="openBig" class="main">Mở file</button>
+    <p id="version"><span></span> <button id="checkUpdate">Kiểm tra bản mới</button></p>
+  </section>
+  <iframe id="frame" hidden></iframe>
+  <div id="pdf" hidden></div>
+</main>
+
+<div id="palette" role="dialog" tabindex="-1" aria-labelledby="palName" hidden>
+  <strong id="palName">Màu nền</strong>
+  <div id="palUsed"><span class="cap">Màu đang có trong tài liệu</span><div class="sw" id="swUsed"></div></div>
+  <span class="cap">Bảng màu</span><div class="sw" id="swAll"></div>
+  <details id="palMore"><summary>Tự pha màu khác</summary>
+    <div id="sv"><i></i></div>
+    <input id="hue" type="range" min="0" max="359" aria-label="Chọn sắc màu">
+    <label class="code">Mã màu <input id="hex" maxlength="7" spellcheck="false"></label>
+  </details>
+  <div class="foot"><span id="palNow"></span><button id="colorNone">Bỏ nền</button><div class="gap"></div><button id="colorCancel">Hủy</button><button id="colorOk" class="main">Chọn</button></div>
+</div>
+<div id="svgEdit" hidden><label for="svgText">Chữ trong sơ đồ</label><input id="svgText"><button id="svgOk" class="main">Xong</button></div>
+<div id="toast" role="status" aria-live="polite"></div>
+<script src="app.js" type="module"></script>
+</body>
+</html>

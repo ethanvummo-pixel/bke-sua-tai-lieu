@@ -1,0 +1,31 @@
+# BKE Sửa Tài Liệu
+
+App Windows để sửa file HTML và PDF dễ như Word. Giao diện tiếng Việt, không cần biết code, file nằm trên máy của bạn.
+
+## Cài đặt
+
+1. Vào trang [bản mới nhất](https://github.com/ethanvummo-pixel/bke-sua-tai-lieu/releases/latest).
+2. Tải file `Cai-dat-BKE-Sua-Tai-Lieu-....exe` và chạy.
+3. App chưa có chữ ký số nên Windows có thể hiện cảnh báo. Nếu tải từ đúng trang này, bấm **Thông tin thêm** (More info), rồi **Vẫn chạy** (Run anyway).
+
+Sau khi cài, app tự tải bản mới và hiện nút để cập nhật.
+
+## Làm được gì
+
+- Bấm vào chữ là gõ được. Đổi font, cỡ, màu, màu nền, căn lề.
+- Thêm, thay, kéo to nhỏ hình. Kéo khung chữ sang chỗ khác.
+- Xem trước trên máy tính và điện thoại.
+- Xuất HTML sang PDF và PDF sang HTML.
+- Giữ lại bản gốc ở lần lưu đầu tiên.
+
+Chưa làm được: sửa chữ trong PDF scan, sửa phần HTML do JavaScript tự tạo.
+
+## Cho người lập trình
+
+```
+npm install
+npm start
+npm run dist
+```
+
+Mã nguồn dùng Electron, parse5 và MuPDF. Giấy phép: AGPL-3.0-or-later, xem `LICENSE.txt`.
