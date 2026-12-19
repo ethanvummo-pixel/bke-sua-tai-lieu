@@ -452,18 +452,21 @@ function pickPdf(s) {
   const o = s?.o
   sel = !s ? null : s.kind === 'image' ? { id: o.n, kind: 'image' }
     : { id: o.n, kind: 'text', font: o.family, size: o.size / 0.75, bold: o.bold, italic: o.italic, color: o.color, align: o.align }
-  tools()
+  tools(); aiScope()
 }
 
 // Chạy một lệnh rồi vẽ lại; trả về kết quả của lệnh
 async function pdfRun(name, ...a) {
   const r = await ask(bke.pdfOp(name, ...a))
   if (!r || r.empty) return r
-  pdf.rev = r.rev
-  pdf.views.clear()
   if (name === 'undo' || name === 'redo') pickPdf(null)
-  await Promise.all([...$('pdf').children].map((d, i) => (d.near ? draw(i) : null)))
+  await redraw(r.rev)
   return r
+}
+async function redraw(rev) {
+  pdf.rev = rev
+  pdf.views.clear()
+  await Promise.all([...$('pdf').children].map((d, i) => (d.near ? draw(i) : null)))
 }
 function setPlacing(on) { pdf.placing = on; $('pdf').classList.toggle('placing', on); tools() }
 
@@ -676,8 +679,11 @@ function togglePanel(on) {
   $('panel').hidden = !on
   $('check').classList.toggle('on', on); $('check').setAttribute('aria-expanded', on)
   fitFrame(); showMarks()
+  fitPdf(on)
+}
+// Thu trang PDF vừa phần còn lại khi mở bảng bên phải, đóng bảng thì trả về cỡ cũ
+function fitPdf(on) {
   if (!isPdf() || !pdf.pages.length) return
-  // Thu trang PDF vừa phần còn lại, đóng bảng thì trả về cỡ cũ
   if (on) {
     const fit = Math.floor((($('pdf').clientWidth - 40) / (Math.max(...pdf.pages.map(p => p.w)) * PT)) * 10) / 10
     check.zoom = pdf.zoom
@@ -695,8 +701,9 @@ function markPage(i) {
   const d = pageEl(i), k = scale(i)
   if (!d) return
   d.querySelectorAll('.mark').forEach(x => x.remove())
-  if (check.open) for (const x of openIssues()) if (x.page === i) for (const b of x.boxes || []) {
-    const m = el('div', { className: 'mark' })
+  const fresh = ai.result?.at?.page === i && ai.result.box ? [ai.result.box] : []
+  for (const b of [...(check.open ? openIssues().filter(x => x.page === i).flatMap(x => x.boxes || []) : []), ...fresh]) {
+    const m = el('div', { className: 'mark' + (fresh.includes(b) ? ' fresh' : '') })
     m.style.cssText = `left:${b[0] * k - 3}px;top:${b[1] * k - 2}px;width:${(b[2] - b[0]) * k + 6}px;height:${(b[3] - b[1]) * k + 4}px`
     d.append(m)
   }
@@ -853,18 +860,24 @@ async function fix(i, button) {
 }
 
 // ---- Trợ lý AI ----
-const ai = { open: false, agreed: false, found: true, busy: false, result: null, scope: null, n: 0 }
+const ai = { open: false, agreed: null, found: null, lack: '', busy: false, result: null, scope: null, n: 0 }
+const AI_NAME = { chatgpt: 'ChatGPT', claude: 'Claude' }
 function drawAi() {
   const part = ai.busy ? 'aiBusy' : !ai.agreed ? 'aiStart' : ai.result ? 'aiDone' : 'aiWork'
   for (const p of ['aiStart', 'aiWork', 'aiBusy', 'aiDone']) $(p).hidden = p !== part
   $('aiFoot').hidden = !ai.agreed || ai.busy
-  $('aiConnect').textContent = ai.found ? 'Kết nối Claude' : ai.lack ? 'Kiểm tra lại' : 'Mở trang tải Claude Code'
+  $('aiUsing').textContent = ai.agreed ? 'Đang dùng ' + AI_NAME[ai.agreed] : ''
+  $('aiRecheck').hidden = !ai.lack
+  for (const b of document.querySelectorAll('[data-noi]')) { const k = b.dataset.noi, has = !ai.found || ai.found[k]; b.disabled = !ai.found; b.hidden = !!ai.lack; b.classList.toggle('main', !!has); b.textContent = has ? 'Dùng ' + AI_NAME[k] : `Tải ${k === 'claude' ? 'Claude Code' : 'Codex'} để dùng ${AI_NAME[k]}` }
+  $('aiWider').hidden = isPdf()
+  $('aiStepNote').textContent = isPdf() ? 'Chỉ có với file HTML, vì trang PDF không tự đẩy phần dưới xuống' : 'Bổ sung vào cả danh sách chứa chỗ đang chọn'
   const s = ai.scope
   $('aiTarget').replaceChildren(s ? 'Đang sửa: ' : 'Hãy bấm vào đoạn chữ muốn sửa trên trang.', ...(s ? [el('b', { textContent: `"${s.label}"` })] : []))
-  for (const b of document.querySelectorAll('#aiTasks button, #aiWider, #aiSend')) b.disabled = !s
+  for (const b of document.querySelectorAll('#aiTasks button, #aiWider, #aiSend')) b.disabled = !s || (isPdf() && b.dataset.ai === 'buoc')
 }
 async function aiScope() {
   if (!ai.open) return
+  if (isPdf()) { const o = pdf.sel?.kind === 'text' && pdf.sel.o; ai.n++; ai.scope = o && o.text.trim() ? { label: o.text.length > 90 ? o.text.slice(0, 87) + '...' : o.text } : null; return drawAi() }
   const n = ++ai.n, ok = sel?.id != null && (sel.kind === 'text' || sel.kind === 'box'), s = ok ? await bke.aiScope(sel.id) : null
   if (n !== ai.n) return
   ai.scope = s && !s.error ? s : null
@@ -878,22 +891,26 @@ async function toggleAi(on) {
   ai.open = on
   $('aiPanel').hidden = !on
   $('ai').classList.toggle('on', on); $('ai').setAttribute('aria-expanded', on)
-  fitFrame()
+  fitFrame(); fitPdf(on)
   if (!on) return
-  const s = await ask(bke.aiState())
-  if (s) Object.assign(ai, s)
-  $('aiStartNote').textContent = ai.agreed || ai.found ? '' : ai.lack || 'Máy này chưa có Claude Code. Tải và cài xong, quay lại đây bấm kết nối.'
-  drawAi(); aiScope()
+  $('aiStartNote').textContent = ''
+  ai.found = null; drawAi() // khóa nút tới khi tìm xong AI trên máy
+  await aiLook(); aiScope()
 }
 function resetAi() { ai.result = null; ai.scope = null; toggleAi(false) }
 $('ai').onclick = () => { cancelColor(); toggleAi(!ai.open) }
 $('aiClose').onclick = () => toggleAi(false)
-// Cài xong Claude Code rồi quay lại app thì tự nhận ra
-window.addEventListener('focus', async () => {
-  if (!ai.open || ai.agreed || ai.found || ai.busy) return
-  const s = await bke.aiState()
-  if (s && !s.error) { Object.assign(ai, s); $('aiStartNote').textContent = ai.found ? 'Đã thấy Claude Code. Bấm nút để kết nối.' : ai.lack || $('aiStartNote').textContent; drawAi() }
-})
+async function aiLook() {
+  const s = await ask(bke.aiState())
+  if (!s) { ai.found ||= {}; return drawAi() }
+  Object.assign(ai, s)
+  if (ai.lack) $('aiStartNote').textContent = ai.lack
+  else if ($('aiStartNote').textContent.includes('cầu nối')) $('aiStartNote').textContent = 'Đã có cầu nối. Chọn AI bạn muốn dùng.'
+  drawAi()
+}
+// Cài xong chương trình của AI rồi quay lại app thì tự nhận ra
+window.addEventListener('focus', () => { if (ai.open && !ai.agreed && !ai.busy) aiLook() })
+$('aiRecheck').onclick = aiLook
 
 // Chạy một việc có màn hình chờ; trả về null nếu bị dừng hoặc lỗi
 async function aiRun(text, p) {
@@ -906,24 +923,23 @@ async function aiRun(text, p) {
   if (r?.error) toast(r.error)
   else if (r?.stop) {
     if (r.stop !== 'dung') toast(r.text)
-    if (r.stop === 'dang-nhap') ai.agreed = false
-    if (r.stop === 'chua-cai' || r.stop === 'chua-cau-noi') { ai.agreed = ai.found = false; ai.lack = r.stop === 'chua-cau-noi' ? r.text : ''; $('aiStartNote').textContent = r.text }
+    if (/^(dang-nhap|chua-cai|chua-cau-noi|goi)$/.test(r.stop)) { ai.agreed = null; $('aiStartNote').textContent = r.text; aiLook() }
   }
   drawAi()
   return !r || r.error || r.stop ? null : r
 }
-$('aiConnect').onclick = async () => {
-  if (!ai.found && ai.lack) { const s = await ask(bke.aiState()); if (s) Object.assign(ai, s); $('aiStartNote').textContent = ai.found ? 'Đã thấy. Bấm nút để kết nối.' : ai.lack || ''; return drawAi() }
-  if (!ai.found) return ask(bke.openClaudePage())
+for (const b of document.querySelectorAll('[data-noi]')) b.onclick = async () => {
+  const k = b.dataset.noi
+  if (!ai.found[k]) { $('aiStartNote').textContent = `Cài xong ${k === 'claude' ? 'Claude Code' : 'Codex'} thì quay lại đây, app sẽ tự nhận ra.`; return ask(bke.openAiPage(k)) }
   $('aiStartNote').textContent = ''
-  if (!(await aiRun('Đang kết nối. Nếu trình duyệt mở trang đăng nhập Claude, hãy đăng nhập ở đó.', bke.aiConnect))) return
-  ai.agreed = true; drawAi(); aiScope()
+  if (!(await aiRun(`Đang kết nối. Nếu trình duyệt mở trang đăng nhập ${AI_NAME[k]}, hãy đăng nhập ở đó.`, () => bke.aiConnect(k)))) return
+  ai.agreed = k; drawAi(); aiScope()
 }
 $('aiForget').onclick = async () => {
   if (ai.result) closeResult()
   await ask(bke.aiForget())
-  ai.agreed = false
-  $('aiStartNote').textContent = 'Đã ngắt. App không gửi gì tới Claude nữa. Tài khoản Claude trên máy vẫn giữ nguyên.'
+  $('aiStartNote').textContent = 'Đã ngắt. App không gửi gì tới AI nữa. Tài khoản của bạn trên máy vẫn giữ nguyên.'
+  ai.agreed = null
   drawAi()
 }
 $('aiStop').onclick = () => bke.aiStop()
@@ -934,27 +950,37 @@ async function aiWrite(o) {
   ai.result = { ...r, ask: o }
   $('aiSummary').textContent = r.summary + (r.todo ? ` Còn ${r.todo} chỗ tô vàng cần bạn điền thông tin.` : '') + (r.cut ? ' Tài liệu rất dài nên AI chỉ đọc phần quanh chỗ này.' : '')
   $('aiMore').value = ''
+  if (isPdf()) { pickPdf(null); await redraw(r.rev); if (r.missing?.length) toast(`Máy không có font "${r.missing[0]}" nên đã dùng font gần giống.`) }
   if (!ai.open) { closeResult(); return true }
   drawAi()
-  await agent({ cmd: 'news', ids: r.touched })
+  if (isPdf()) await showPdf(r.at.page, r.box); else await agent({ cmd: 'news', ids: r.touched })
   return true
 }
-for (const b of document.querySelectorAll('[data-ai]')) b.onclick = () => aiWrite({ id: sel?.id, task: b.dataset.ai })
+// Chỗ đang chọn, kèm chữ vừa gõ dở
+async function aiAsk(o) {
+  if (!isPdf()) return aiWrite({ id: sel?.id, ...o })
+  await finishTyping()
+  return pdf.sel?.kind === 'text' && aiWrite({ at: { page: pdf.sel.i, n: pdf.sel.o.n }, ...o })
+}
+for (const b of document.querySelectorAll('[data-ai]')) b.onclick = () => aiAsk({ task: b.dataset.ai })
 $('aiSend').onclick = async () => {
   const want = $('aiNote').value.trim()
   if (!want) return $('aiNote').focus()
-  if (await aiWrite({ id: sel?.id, task: 'khac', want })) $('aiNote').value = ''
+  if (await aiAsk({ task: 'khac', want })) $('aiNote').value = ''
 }
 // Giữ kết quả: bỏ tô màu, chọn lại chỗ vừa làm. Người dùng sửa tiếp trên trang cũng tính là giữ
 function closeResult(pick) {
+  const old = ai.result
   ai.result = null
   drawAi()
+  if (isPdf()) { if (old?.at) markPage(old.at.page); return }
   return agent({ cmd: 'news', ids: [], pick })
 }
 async function aiUndo() {
   ai.busy = true // lần hoàn tác này không phải do người dùng tự sửa
   try {
     const r = await ask(bke.aiBack())
+    if (r?.ok && isPdf()) { pickPdf(null); await redraw(r.rev) }
     if (r?.changed) toast('Trang đã được sửa thêm nên không tự trả lại được. Hãy dùng nút Hoàn tác.')
     return !!r?.ok
   } finally { ai.busy = false }
@@ -965,9 +991,9 @@ $('aiAgain').onclick = async () => {
   const old = ai.result, note = $('aiMore').value
   if (!(await aiUndo())) return closeResult(old.scope)
   await closeResult()
-  if (await aiWrite({ ...old.ask, scope: old.scope, before: { tom_tat: old.summary, viec: old.items }, note }) || !doc.redo) return
+  if (await aiWrite({ ...old.ask, scope: old.scope, before: { tom_tat: old.summary, viec: old.items }, note })) return
   // Không viết lại được thì đưa bản vừa rồi trở về
-  await agent({ cmd: 'redo' })
+  if (isPdf()) { if (!(await pdfRun('editText', old.at.page, old.at.n, { text: old.items[0].chu[0], rev: pdf.rev }))) return } else { if (!doc.redo) return; await agent({ cmd: 'redo' }) }
   toast('Chưa viết lại được nên vẫn giữ bản vừa rồi. Không ưng thì bấm Hoàn tác.')
 }
 

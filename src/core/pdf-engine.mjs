@@ -23,7 +23,7 @@ export class PdfDoc {
     this.base = data
     this.doc = mupdf.Document.openDocument(data, 'application/pdf')
     if (this.doc.needsPassword()) throw new Error('File PDF này có mật khẩu. Hãy gỡ mật khẩu rồi mở lại.')
-    this.fonts = new Map(); this.refs = new Map(); this.pages = new Map()
+    this.fonts = new Map(); this.refs = new Map(); this.fontRound = new Map(); this.pages = new Map()
     this.rev = 0; this.depth = 0; this.ahead = 0; this.savedAt = 0; this.missing = new Set(); this.touchedFonts = false
     // Sổ thao tác: thư viện không hoàn tác được qua một lần lưu, nên phải tự chạy lại khi cần
     this.log = []; this.floor = 0; this.redoable = 0; this.replaying = false
@@ -224,7 +224,7 @@ export class PdfDoc {
     this.doc.beginOperation(method)
     let r
     try { r = fn() } catch (e) {
-      this.doc.endOperation(); this.doc.undo(); this.#reset()
+      this.doc.endOperation(); this.doc.undo(); this.#forgetFonts(); this.#reset()
       throw e
     }
     this.doc.endOperation()
@@ -259,22 +259,34 @@ export class PdfDoc {
       this.doc = mupdf.Document.openDocument(this.base, 'application/pdf')
       this.doc.enableJournal()
       old.destroy()
-      this.depth = 0; this.floor = 0; this.redoable = 0; this.refs.clear(); this.#reset()
+      this.depth = 0; this.floor = 0; this.redoable = 0; this.#forgetFonts(true); this.#reset()
       for (const x of this.log.slice(0, keep)) this.#replay(x)
     }
-    this.ahead += n; this.refs.clear(); this.#reset()
+    this.ahead += n; this.#forgetFonts(); this.#reset()
     return { rev: this.rev }
   }
   redo() {
     if (!this.ahead) return { empty: true }
     if (this.redoable) { this.doc.redo(); this.depth++; this.redoable-- } else this.#replay(this.log[this.depth])
-    this.ahead--; this.refs.clear(); this.#reset()
+    this.ahead--; this.#forgetFonts(); this.#reset()
     return { rev: this.rev }
+  }
+
+  // Thư viện nhận ra font cũ theo nội dung và dùng lại bản đã nhúng, kể cả khi bản đó vừa bị hoàn tác mất,
+  // làm chữ mới không hiện. Thêm vài byte thừa ở cuối để sau mỗi lần hoàn tác nó nhúng lại từ đầu
+  #fontData(face) {
+    const data = fs.readFileSync(face.file), b = new Uint8Array(data.length + 4)
+    b.set(data); new DataView(b.buffer).setUint32(data.length, this.fontRound.get(face.file + '#' + face.index) || 0)
+    return b
+  }
+  // Font nhúng ở bước nào thì mất khi lùi qua bước đó. all: tài liệu vừa được dựng lại từ đầu
+  #forgetFonts(all) {
+    for (const [key, x] of this.refs) if (all || x.at > this.depth) { this.refs.delete(key); this.fonts.delete(key); this.fontRound.set(key, (this.fontRound.get(key) || 0) + 1) }
   }
 
   #face(face) {
     const key = face.file + '#' + face.index
-    if (!this.fonts.has(key)) this.fonts.set(key, { key, face, font: new mupdf.Font(face.ps || face.family, new Uint8Array(fs.readFileSync(face.file)), face.index) })
+    if (!this.fonts.has(key)) this.fonts.set(key, { key, face, font: new mupdf.Font(face.ps || face.family, this.#fontData(face), face.index) })
     return this.fonts.get(key)
   }
 
@@ -344,8 +356,8 @@ export class PdfDoc {
         const a = l[i]; let j = i, run = '', rw = 0
         while (j < l.length && l[j].e === a.e && l[j].st.size === a.st.size && l[j].st.color === a.st.color && l[j].st.track === a.st.track) { run += l[j].gid.toString(16).padStart(4, '0'); rw += l[j].w; j++ }
         if (!names.has(a.e)) {
-          if (!this.refs.has(a.e.key)) this.refs.set(a.e.key, this.doc.addFont(a.e.font))
-          names.set(a.e, this.#resource(page.getObject(), 'Font', 'BKE', this.refs.get(a.e.key)))
+          if (!this.refs.has(a.e.key)) this.refs.set(a.e.key, { ref: this.doc.addFont(a.e.font), at: this.depth + 1 })
+          names.set(a.e, this.#resource(page.getObject(), 'Font', 'BKE', this.refs.get(a.e.key).ref))
           this.touchedFonts = true
         }
         const m = mul([1, 0, 0, -1, cx, by], back)

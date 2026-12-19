@@ -1,13 +1,14 @@
 // Các lỗi của Trợ lý AI, nói bằng câu người dùng hiểu được
 export class AiError extends Error { constructor(code, text) { super(text); this.code = code } }
 const SAY = {
-  'chua-cai': 'Máy chưa có Claude Code.',
-  'chua-cau-noi': 'Máy này chưa có cầu nối với Claude. Hãy bấm đúp file 1-Bam-dup-Cau-noi-Claude.exe đi kèm tiện ích, rồi quay lại đây.',
-  'dang-nhap': 'Claude chưa được đăng nhập. Hãy bấm Kết nối Claude.',
-  'het-luot': 'Gói Claude của bạn đã dùng hết lượt. Hãy thử lại sau.',
-  mang: 'Không kết nối được tới Claude. Hãy kiểm tra mạng rồi thử lại.',
-  cham: 'Claude trả lời quá lâu. Hãy thử lại, hoặc chọn đoạn ngắn hơn.',
-  dung: 'Đã dừng.',
-  loi: 'Claude chưa viết được phần này. Hãy thử lại hoặc đổi cách yêu cầu.',
+  'chua-cai': ai => `Máy chưa có chương trình để dùng ${ai}.`,
+  'chua-cau-noi': () => 'Máy này chưa có cầu nối với AI. Hãy bấm đúp file Cau-noi-AI.exe đi kèm tiện ích, rồi quay lại đây.',
+  'dang-nhap': ai => `${ai} chưa được đăng nhập. Hãy bấm Dùng ${ai}.`,
+  'het-luot': ai => `Gói ${ai} của bạn đã dùng hết lượt. Hãy thử lại sau.`,
+  goi: ai => `Tài khoản ${ai} này chưa dùng được ở đây. Có thể cần gói trả phí.`,
+  mang: ai => `Không kết nối được tới ${ai}. Hãy kiểm tra mạng rồi thử lại.`,
+  cham: ai => `${ai} trả lời quá lâu. Hãy thử lại, hoặc chọn đoạn ngắn hơn.`,
+  dung: () => 'Đã dừng.',
+  loi: ai => `${ai} chưa viết được phần này. Hãy thử lại hoặc đổi cách yêu cầu.`,
 }
-export const aiError = code => new AiError(code, SAY[code])
+export const aiError = (code, ai = 'AI') => new AiError(code, (SAY[code] || SAY.loi)(ai))

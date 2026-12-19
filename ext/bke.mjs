@@ -4,10 +4,10 @@ import { HtmlDoc } from '../src/core/html-engine.mjs'
 import { bundle } from '../src/core/bundle.mjs'
 import { tidy } from '../src/core/vietnamese.mjs'
 import { setFaces } from '../src/core/fonts.mjs'
-import { assist } from '../src/core/ai.mjs'
-import { loggedIn, login } from '../src/core/claude.mjs'
+import { assist, assistPdf } from '../src/core/ai.mjs'
+import { connect, NGUON, PAGES } from '../src/core/nguon-ai.mjs'
 import { AiError, aiError } from '../src/core/ai-loi.mjs'
-import { send } from './chay-claude.mjs'
+import { found } from './chay.mjs'
 import { store } from './thay-the.mjs'
 import { loadFonts, loadWanted, allowed, commonFonts } from './font-may.mjs'
 
@@ -29,9 +29,10 @@ const TYPES = { html: { description: 'Trang HTML', accept: { 'text/html': ['.htm
 const giveUp = e => { if (e.name === 'AbortError') return null; throw e }
 
 const isDirty = () => st.editing || !!(st.html?.dirty || st.pdf?.dirty)
+const aiNow = () => (st.html ? st.html.s : st.pdf && 'pdf:' + st.pdf.rev)
 const status = () => ({
   file: st.name, name: st.name, kind: st.kind, dirty: isDirty(), original: st.original,
-  ai: !!st.aiAfter && st.html?.s === st.aiAfter,
+  ai: !!st.aiAfter && aiNow() === st.aiAfter,
   undo: st.html ? st.html.undoStack.length > 0 : !!st.pdf?.depth, redo: st.html ? st.html.redoStack.length > 0 : !!st.pdf?.ahead,
 })
 function refresh() {
@@ -306,7 +307,8 @@ async function pdfOp(name, ...a) {
 }
 
 // ---- Trợ lý AI ----
-const agreed = () => localStorage.getItem('tro-ly-ai') === 'dong-y'
+// AI mà người dùng đã chọn và đồng ý gửi chữ tới
+const agreed = () => { const a = localStorage.getItem('tro-ly-ai'); return a in NGUON ? a : null }
 async function job(fn) {
   st.job?.abort()
   const me = st.job = new AbortController()
@@ -314,28 +316,36 @@ async function job(fn) {
 }
 const ai = {
   aiState: async () => {
-    try { const r = await send({ viec: 'co-khong' }); return { agreed: agreed(), found: r.claude, lack: '' } } catch (e) { return { agreed: false, found: false, lack: e.message } }
+    try { return { agreed: agreed(), found: await found(), lack: '' } } catch (e) { return { agreed: null, found: {}, lack: e.message } }
   },
-  aiConnect: () => job(async signal => {
-    if (!(await loggedIn(signal))) await login(signal)
-    localStorage.setItem('tro-ly-ai', 'dong-y')
+  aiConnect: which => job(async signal => {
+    await connect(which, signal)
+    localStorage.setItem('tro-ly-ai', which)
     return { ok: true }
   }),
   aiForget: () => localStorage.removeItem('tro-ly-ai'),
   aiStop: () => { st.job?.abort() },
   aiScope: id => st.html?.scope(id),
   aiWrite: o => job(async signal => {
-    if (!agreed()) throw aiError('dang-nhap')
-    return assist(o, { signal, commit, doc: () => st.html, show: async (doc, patch) => { st.aiAfter = doc.s; refresh(); await ask({ cmd: 'patch', patch: localPatch(patch) }) } })
+    const ai = agreed()
+    if (!ai) throw aiError('dang-nhap')
+    if (st.pdf) {
+      const r = await assistPdf(o, { ai, signal, pdf: () => st.pdf, edit: (i, n, e) => pdfOp('editText', i, n, e), back: () => { st.pdf.undo(); st.pdf.ahead = 0 } }).finally(refresh)
+      st.aiAfter = aiNow()
+      refresh()
+      return r
+    }
+    return assist(o, { ai, signal, commit, doc: () => st.html, show: async (doc, patch) => { st.aiAfter = doc.s; refresh(); await ask({ cmd: 'patch', patch: localPatch(patch) }) } })
   }),
   aiBack: async () => {
     await commit()
-    if (!st.aiAfter || st.html?.s !== st.aiAfter) return { changed: true }
+    if (!st.aiAfter || aiNow() !== st.aiAfter) return { changed: true }
     st.aiAfter = null
+    if (st.pdf) { const r = st.pdf.undo(); refresh(); return { ok: true, rev: r.rev } }
     await ask({ cmd: 'undoMany', n: 1 })
     return { ok: true }
   },
-  openClaudePage: () => { window.open('https://claude.com/product/claude-code', '_blank', 'noopener') },
+  openAiPage: which => { if (PAGES[which]) window.open(PAGES[which], '_blank', 'noopener') },
 }
 
 // ---- Kéo thả file vào trang ----

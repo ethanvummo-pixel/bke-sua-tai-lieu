@@ -8,9 +8,9 @@ import { vietFamilies } from './core/fonts.mjs'
 import { update, startUpdater, checkNow, installNow, takeReopen } from './core/updater.mjs'
 import { bundle } from './core/bundle.mjs'
 import { tidy } from './core/vietnamese.mjs'
-import { assist } from './core/ai.mjs'
-import { loggedIn, login } from './core/claude.mjs'
-import { findClaude } from './core/chay-claude.mjs'
+import { assist, assistPdf } from './core/ai.mjs'
+import { connect, NGUON, PAGES } from './core/nguon-ai.mjs'
+import { found } from './core/chay.mjs'
 import { AiError, aiError } from './core/ai-loi.mjs'
 import { kindOf, decodeHtml, encodeHtml, safeWrite, keepOriginal, hasOriginal, originalPath, stamp } from './core/files.mjs'
 
@@ -71,9 +71,10 @@ function createWindow(file) {
 }
 
 const isDirty = st => st.editing || !!(st.html?.dirty || st.pdf?.dirty)
+const aiNow = st => (st.html ? st.html.s : st.pdf && 'pdf:' + st.pdf.rev)
 const status = st => ({
   file: st.file, name: st.file && path.basename(st.file), kind: st.kind, dirty: isDirty(st), original: st.original,
-  ai: !!st.aiAfter && st.html?.s === st.aiAfter, // trang vẫn đúng như lúc AI vừa viết xong
+  ai: !!st.aiAfter && aiNow(st) === st.aiAfter, // trang vẫn đúng như lúc AI vừa viết xong
   undo: st.html ? st.html.undoStack.length > 0 : !!st.pdf?.depth, redo: st.html ? st.html.redoStack.length > 0 : !!st.pdf?.ahead,
 })
 function refresh(st) {
@@ -223,31 +224,40 @@ handle('html:text', (st, id) => ({ text: st.html.textOf(id) }))
 
 // ---- Trợ lý AI ----
 const aiFile = () => path.join(app.getPath('userData'), 'tro-ly-ai.json')
-const agreed = () => fs.readFile(aiFile(), 'utf8').then(t => JSON.parse(t).agreed === true).catch(() => false)
+// AI mà người dùng đã chọn và đồng ý gửi chữ tới
+const agreed = () => fs.readFile(aiFile(), 'utf8').then(t => { const a = JSON.parse(t).agreed; return a in NGUON ? a : null }).catch(() => null)
 // Mỗi cửa sổ chỉ chạy một việc AI; bấm Dừng thì hủy việc đó
 async function job(st, fn) {
   st.job?.abort()
   const me = st.job = new AbortController()
   try { return await fn(me.signal) } catch (e) { if (e instanceof AiError) return { stop: e.code, text: e.message }; throw e } finally { if (st.job === me) st.job = null }
 }
-handle('ai:state', async () => ({ agreed: await agreed(), found: !!findClaude() }))
-handle('ai:connect', st => job(st, async signal => {
-  if (!(await loggedIn(signal))) { await login(signal); st.win.focus() }
-  await fs.writeFile(aiFile(), JSON.stringify({ agreed: true }))
+handle('ai:state', async () => ({ agreed: await agreed(), found: found(), lack: '' }))
+handle('ai:connect', (st, which) => job(st, async signal => {
+  if (await connect(which, signal)) st.win.focus()
+  await fs.writeFile(aiFile(), JSON.stringify({ agreed: which }))
   return { ok: true }
 }))
 handle('ai:forget', () => fs.rm(aiFile(), { force: true }))
 handle('ai:stop', st => { st.job?.abort() })
 handle('ai:scope', (st, id) => st.html?.scope(id))
 handle('ai:write', (st, o) => job(st, async signal => {
-  if (!(await agreed())) throw aiError('dang-nhap')
-  return assist(o, { signal, commit: () => commit(st), doc: () => st.html, show: async (doc, patch) => { st.aiAfter = doc.s; refresh(st); await ask(st, { cmd: 'patch', patch }) } })
+  const ai = await agreed()
+  if (!ai) throw aiError('dang-nhap')
+  if (st.pdf) {
+    const r = await assistPdf(o, { ai, signal, pdf: () => st.pdf, edit: (i, n, e) => st.pdf.editText(i, n, e), back: () => { st.pdf.undo(); st.pdf.ahead = 0 } }).finally(() => refresh(st))
+    st.editing = false; st.aiAfter = aiNow(st)
+    refresh(st)
+    return r
+  }
+  return assist(o, { ai, signal, commit: () => commit(st), doc: () => st.html, show: async (doc, patch) => { st.aiAfter = doc.s; refresh(st); await ask(st, { cmd: 'patch', patch }) } })
 }))
 // Trả lại như cũ, chỉ khi từ lúc AI viết xong chưa ai sửa gì thêm
 handle('ai:back', async st => {
   await commit(st)
-  if (!st.aiAfter || st.html?.s !== st.aiAfter) return { changed: true }
+  if (!st.aiAfter || aiNow(st) !== st.aiAfter) return { changed: true }
   st.aiAfter = null
+  if (st.pdf) { const r = st.pdf.undo(); refresh(st); return { ok: true, rev: r.rev } }
   await ask(st, { cmd: 'undoMany', n: 1 })
   return { ok: true }
 })
@@ -296,7 +306,7 @@ handle('export', async (st, kind, paper) => {
   return { file: to, name: path.basename(to) }
 })
 handle('openOutside', async (st, file) => { if (kindOf(file)) await shell.openPath(file) })
-handle('openClaudePage', () => shell.openExternal('https://claude.com/product/claude-code'))
+handle('openAiPage', (_st, which) => { if (PAGES[which]) return shell.openExternal(PAGES[which]) })
 handle('pickImage', async st => {
   const r = await dialog.showOpenDialog(st.win, { title: 'Chọn hình', filters: [{ name: 'Hình', extensions: ['png', 'jpg', 'jpeg', 'webp', 'gif', 'svg', 'bmp'] }], properties: ['openFile'] })
   if (r.canceled) return null

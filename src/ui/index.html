@@ -23,7 +23,7 @@
   <div class="gap"></div>
   <button id="update" hidden></button>
   <div class="grp">
-    <button id="ai" class="doc" title="Nhờ AI viết kỹ hơn, thêm bước, viết gọn lại" aria-expanded="false" data-for="html" disabled><svg viewBox="0 0 24 24"><path d="M10 4l1.8 5.2L17 11l-5.2 1.8L10 18l-1.8-5.2L3 11l5.2-1.8zM18 3v4M16 5h4M18 17v4M16 19h4"/></svg>Trợ lý AI</button>
+    <button id="ai" class="doc" title="Nhờ AI viết kỹ hơn, thêm bước, viết gọn lại" aria-expanded="false" disabled><svg viewBox="0 0 24 24"><path d="M10 4l1.8 5.2L17 11l-5.2 1.8L10 18l-1.8-5.2L3 11l5.2-1.8zM18 3v4M16 5h4M18 17v4M16 19h4"/></svg>Trợ lý AI</button>
     <button id="check" class="doc" title="Tìm lỗi font, chữ đè hình, chữ tràn khung" aria-expanded="false" disabled><svg viewBox="0 0 24 24"><path d="M3 12h4l3-7 4 14 3-7h4"/></svg><span>Khám lỗi</span><b id="checkCount" hidden></b></button>
     <button id="view" class="doc main" title="Xem tài liệu như người nhận sẽ thấy (F5)" disabled><svg viewBox="0 0 24 24"><path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>Xem</button>
     <div class="menu right"><button data-menu class="doc" id="export" disabled><svg viewBox="0 0 24 24"><path d="M12 15V3M8 7l4-4 4 4M5 12v8h14v-8"/></svg>Xuất ▾</button>
@@ -100,9 +100,11 @@
   <div id="aiBody">
     <section id="aiStart">
       <p>AI giúp viết kỹ hơn, thêm bước còn thiếu, viết gọn lại ngay trên tài liệu.</p>
-      <p>App chạy Claude Code có trên máy, dùng tài khoản Claude của bạn.</p>
-      <p class="warn">Mỗi lần dùng, <b>chữ trong tài liệu được gửi tới Claude</b>. Hình và tên file không gửi. Tài liệu không được phép đưa ra ngoài thì đừng dùng.</p>
-      <button id="aiConnect" class="main">Kết nối Claude</button>
+      <p>Dùng chính tài khoản ChatGPT hoặc Claude của bạn, không cần khóa hay trả thêm cho app.</p>
+      <p class="warn">Mỗi lần dùng, <b>chữ trong tài liệu được gửi tới AI bạn chọn</b>. Hình và tên file không gửi. Tài liệu không được phép đưa ra ngoài thì đừng dùng.</p>
+      <button id="aiChatgpt" class="main" data-noi="chatgpt">Dùng ChatGPT</button>
+      <button id="aiClaude" class="main" data-noi="claude">Dùng Claude</button>
+      <button id="aiRecheck" class="main" hidden>Kiểm tra lại</button>
       <p id="aiStartNote" role="status"></p>
     </section>
     <section id="aiWork">
@@ -110,7 +112,7 @@
       <button id="aiWider">Chọn khung lớn hơn</button>
       <div id="aiTasks">
         <button data-ai="ky"><b>Viết kỹ hơn</b><span>Giải thích rõ, thêm ví dụ</span></button>
-        <button data-ai="buoc"><b>Thêm bước còn thiếu</b><span>Bổ sung vào cả danh sách chứa chỗ đang chọn</span></button>
+        <button data-ai="buoc"><b>Thêm bước còn thiếu</b><span id="aiStepNote"></span></button>
         <button data-ai="gon"><b>Viết gọn lại</b><span>Ngắn hơn, giữ đủ ý chính</span></button>
         <button data-ai="de"><b>Viết dễ hiểu hơn</b><span>Bỏ từ chuyên môn</span></button>
       </div>
@@ -128,7 +130,7 @@
       <button id="aiAgain">Viết lại</button>
     </section>
   </div>
-  <footer id="aiFoot"><span>Đang dùng Claude</span><button id="aiForget">Ngắt kết nối</button></footer>
+  <footer id="aiFoot"><span id="aiUsing"></span><button id="aiForget">Đổi hoặc ngắt AI</button></footer>
 </aside>
 </div>
 

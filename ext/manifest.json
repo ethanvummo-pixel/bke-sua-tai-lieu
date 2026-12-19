@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
-  "name": "BKE Sửa Tài Liệu (thử AI)",
-  "short_name": "BKE thử AI",
+  "name": "BKE Sửa Tài Liệu",
+  "short_name": "BKE Sửa",
   "description": "Sửa file HTML và PDF dễ như Word, ngay trên trình duyệt. File nằm trên máy của bạn, không tải lên mạng.",
   "version": "0.0.0",
   "minimum_chrome_version": "122",
@@ -11,7 +11,7 @@
     "128": "icon128.png"
   },
   "action": {
-    "default_title": "Mở BKE Sửa Tài Liệu (thử AI)"
+    "default_title": "Mở BKE Sửa Tài Liệu"
   },
   "background": {
     "service_worker": "nen.js"

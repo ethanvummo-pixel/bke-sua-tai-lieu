@@ -9,7 +9,7 @@ if (process.isMainFrame) {
     checkUpdate: call('update:check'), installUpdate: call('update:install'),
     onUpdate: fn => ipcRenderer.on('update', (_e, s) => fn(s)),
     pdfCheck: call('pdf:check'), bundle: call('html:bundle'),
-    aiState: call('ai:state'), aiConnect: call('ai:connect'), aiForget: call('ai:forget'), aiStop: call('ai:stop'), aiScope: call('ai:scope'), aiWrite: call('ai:write'), aiBack: call('ai:back'), openClaudePage: call('openClaudePage'),
+    aiState: call('ai:state'), aiConnect: call('ai:connect'), aiForget: call('ai:forget'), aiStop: call('ai:stop'), aiScope: call('ai:scope'), aiWrite: call('ai:write'), aiBack: call('ai:back'), openAiPage: call('openAiPage'),
     pathOf: f => webUtils.getPathForFile(f),
     onState: fn => ipcRenderer.on('state', (_e, s) => fn(s)),
     onEvent: fn => ipcRenderer.on('agent:event', (_e, s) => fn(s)),

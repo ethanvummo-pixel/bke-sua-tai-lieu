@@ -1,5 +1,6 @@
 // Đóng gói tiện ích Chrome từ cùng mã nguồn với app: node scripts/dong-goi-tien-ich.mjs [thư mục ra]
 import { build } from 'esbuild'
+import { execFileSync } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
 
@@ -12,7 +13,7 @@ const pkg = JSON.parse(read('package.json'))
 const swap = {
   name: 'thay-the',
   setup(b) {
-    b.onResolve({ filter: /\/chay-claude\.mjs$/ }, () => ({ path: path.join(ext, 'chay-claude.mjs') }))
+    b.onResolve({ filter: /\/chay\.mjs$/ }, () => ({ path: path.join(ext, 'chay.mjs') }))
     b.onResolve({ filter: /^mupdf$/ }, () => ({ path: './mupdf/mupdf.js', external: true }))
     b.onResolve({ filter: /^node:/ }, a => ({ path: a.path, namespace: 'node' }))
     b.onLoad({ filter: /.*/, namespace: 'node' }, a => ({ resolveDir: ext, contents: a.path === 'node:path' ? "import { pathLike } from './thay-the.mjs'; export default pathLike" : a.path === 'node:os' ? "export default { homedir: () => '' }" : "export { default } from './thay-the.mjs'" }))
@@ -44,5 +45,12 @@ write('trang.html', '<!DOCTYPE html><meta charset="utf-8"><script src="trang.js"
 for (const f of ['nen.js', 'trang.js', 'in.js', 'icon16.png', 'icon48.png', 'icon128.png']) fs.copyFileSync(path.join(ext, f), path.join(out, f))
 write('manifest.json', JSON.stringify({ ...JSON.parse(read('ext/manifest.json')), version: pkg.version }, null, 2))
 fs.copyFileSync(path.join(root, 'LICENSE.txt'), path.join(out, 'LICENSE.txt'))
+// Cầu nối với AI: biên dịch bằng công cụ có sẵn trong Windows
+const csc = path.join(process.env.WINDIR || '', 'Microsoft.NET/Framework64/v4.0.30319/csc.exe')
+if (fs.existsSync(csc)) {
+  const to = path.join(root, 'dist-cau-noi')
+  fs.mkdirSync(to, { recursive: true })
+  execFileSync(csc, ['/nologo', '/codepage:65001', '/target:winexe', '/optimize+', '/out:' + path.join(to, 'Cau-noi-AI.exe'), '/r:System.Web.Extensions.dll', '/r:System.Windows.Forms.dll', path.join(ext, 'cau-noi', 'CauNoi.cs')], { stdio: 'inherit' })
+}
 const size = d => fs.readdirSync(d, { withFileTypes: true }).reduce((n, f) => n + (f.isDirectory() ? size(path.join(d, f.name)) : fs.statSync(path.join(d, f.name)).size), 0)
 console.log(`Tiện ích ${pkg.version}: ${out}, ${(size(out) / 1e6).toFixed(1)} MB`)

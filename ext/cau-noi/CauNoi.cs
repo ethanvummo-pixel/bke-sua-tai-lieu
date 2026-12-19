@@ -1,6 +1,6 @@
-// Cầu nối giữa tiện ích BKE Sửa Tài Liệu và Claude Code nguyên bản có trên máy.
-// Bấm đúp: tự cài cho tài khoản Windows này. Trình duyệt gọi: nhận đúng một việc, chạy Claude Code, trả kết quả.
-// Chỉ làm được bốn việc cố định bên dưới; Claude luôn chạy với mọi công cụ bị tắt, trong một thư mục trống.
+// Cầu nối giữa tiện ích BKE Sửa Tài Liệu và Claude Code, Codex (ChatGPT) nguyên bản có trên máy.
+// Bấm đúp: tự cài cho tài khoản Windows này. Trình duyệt gọi: nhận đúng một việc, chạy chương trình của AI, trả kết quả.
+// Chỉ làm được bốn việc cố định bên dưới; AI luôn chạy với mọi công cụ bị tắt, trong một thư mục tạm riêng.
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -13,7 +13,7 @@ using System.Web.Script.Serialization;
 using System.Windows.Forms;
 using Microsoft.Win32;
 
-[assembly: AssemblyTitle("Cầu nối BKE với Claude Code")]
+[assembly: AssemblyTitle("Cầu nối BKE với AI")]
 [assembly: AssemblyProduct("BKE Sửa Tài Liệu")]
 [assembly: AssemblyVersion("0.1.0.0")]
 
@@ -44,29 +44,37 @@ static class CauNoi
     static string Cai()
     {
         Directory.CreateDirectory(ThuMuc);
-        string toi = Assembly.GetExecutingAssembly().Location, dich = Path.Combine(ThuMuc, "Cau-noi-Claude.exe"), khai = Path.Combine(ThuMuc, Ten + ".json");
+        string toi = Assembly.GetExecutingAssembly().Location, dich = Path.Combine(ThuMuc, "Cau-noi-AI.exe"), khai = Path.Combine(ThuMuc, Ten + ".json");
         if (!string.Equals(toi, dich, StringComparison.OrdinalIgnoreCase)) File.Copy(toi, dich, true);
-        var d = new Dictionary<string, object> { { "name", Ten }, { "description", "Cau noi BKE voi Claude Code" }, { "path", dich }, { "type", "stdio" }, { "allowed_origins", new[] { Goc } } };
+        var d = new Dictionary<string, object> { { "name", Ten }, { "description", "Cau noi BKE voi AI" }, { "path", dich }, { "type", "stdio" }, { "allowed_origins", new[] { Goc } } };
         File.WriteAllText(khai, new JavaScriptSerializer().Serialize(d), new UTF8Encoding(false));
         foreach (string b in TrinhDuyet) using (RegistryKey k = Registry.CurrentUser.CreateSubKey(b + @"\NativeMessagingHosts\" + Ten)) k.SetValue("", khai);
-        return "Đã cài xong cầu nối.\n\n" + (TimClaude() == null ? "Nhưng máy này chưa có Claude Code. Hãy cài Claude Code trước khi dùng Trợ lý AI." : "Hãy quay lại trình duyệt, mở Trợ lý AI và bấm Kết nối Claude.") + "\n\nMuốn gỡ: chạy file Go-cau-noi.cmd.";
+        return "Đã cài xong cầu nối.\n\n" + (TimClaude() == null && TimCodex() == null ? "Nhưng máy này chưa có Codex (để dùng ChatGPT) hay Claude Code. Trợ lý AI sẽ chỉ chỗ tải." : "Hãy quay lại trình duyệt, mở Trợ lý AI và chọn AI bạn muốn dùng.") + "\n\nMuốn gỡ: chạy file Go-cau-noi.cmd.";
     }
 
     static string Go()
     {
         foreach (string b in TrinhDuyet) Registry.CurrentUser.DeleteSubKeyTree(b + @"\NativeMessagingHosts\" + Ten, false);
-        foreach (string f in new[] { Ten + ".json", "Cau-noi-Claude.exe" }) { string p = Path.Combine(ThuMuc, f); if (File.Exists(p)) File.Delete(p); }
+        foreach (string f in new[] { Ten + ".json", "Cau-noi-Claude.exe", "Cau-noi-AI.exe" }) { string p = Path.Combine(ThuMuc, f); if (File.Exists(p)) File.Delete(p); }
         if (Directory.Exists(ThuMuc) && Directory.GetFileSystemEntries(ThuMuc).Length == 0) Directory.Delete(ThuMuc);
-        return "Đã gỡ cầu nối. Claude Code và tài khoản của bạn vẫn giữ nguyên.";
+        return "Đã gỡ cầu nối. Codex, Claude Code và tài khoản của bạn vẫn giữ nguyên.";
     }
 
-    static string TimClaude()
+    static string Bien(string t) { return Environment.GetEnvironmentVariable(t) ?? ""; }
+    static string TimClaude() { return Tim("claude.exe", Path.Combine(Bien("USERPROFILE"), @".local\bin")); }
+    static string TimCodex()
     {
-        var noi = new List<string> { Path.Combine(Environment.GetEnvironmentVariable("USERPROFILE") ?? "", @".local\bin") };
-        noi.AddRange((Environment.GetEnvironmentVariable("PATH") ?? "").Split(';'));
+        string npm = Path.Combine(Bien("APPDATA"), @"npm\node_modules\@openai"), cuoi = @"vendor\x86_64-pc-windows-msvc\bin";
+        return Tim("codex.exe", Path.Combine(Bien("LOCALAPPDATA"), @"Programs\OpenAI\Codex\bin"), Path.Combine(npm, @"codex\node_modules\@openai\codex-win32-x64", cuoi), Path.Combine(npm, "codex-win32-x64", cuoi), Path.Combine(npm, "codex", cuoi));
+    }
+
+    static string Tim(string ten, params string[] truoc)
+    {
+        var noi = new List<string>(truoc);
+        noi.AddRange(Bien("PATH").Split(';'));
         foreach (string d in noi)
         {
-            try { string f = Path.Combine(d.Trim().Trim('"'), "claude.exe"); if (Path.IsPathRooted(f) && File.Exists(f)) return f; } catch (ArgumentException) { }
+            try { string f = Path.Combine(d.Trim().Trim('"'), ten); if (Path.IsPathRooted(f) && File.Exists(f)) return f; } catch (ArgumentException) { }
         }
         return null;
     }
@@ -113,17 +121,30 @@ static class CauNoi
 
     static Dictionary<string, object> Lam(Dictionary<string, object> m)
     {
-        string exe = TimClaude(), viec = Lay(m, "viec");
-        if (viec == "co-khong") return new Dictionary<string, object> { { "claude", exe != null } };
+        string viec = Lay(m, "viec");
+        if (viec == "co-khong") return new Dictionary<string, object> { { "claude", TimClaude() != null }, { "chatgpt", TimCodex() != null } };
+        bool gpt = Lay(m, "ai") == "chatgpt";
+        string exe = gpt ? TimCodex() : TimClaude();
         if (exe == null) return new Dictionary<string, object> { { "loi", "chua-cai" } };
         switch (viec)
         {
-            case "trang-thai": return Chay(exe, new[] { "auth", "status", "--json" }, "", 30);
-            case "dang-nhap": return Chay(exe, new[] { "auth", "login" }, "", 600);
+            case "trang-thai": return Chay(exe, gpt ? new[] { "login", "status" } : new[] { "auth", "status", "--json" }, "", 30);
+            case "dang-nhap": return Chay(exe, gpt ? new[] { "login" } : new[] { "auth", "login" }, "", 600);
             case "viet":
+                if (gpt) return Chay(exe, ThamSoCodex(), Lay(m, "chu"), 240, Lay(m, "quy_tac"), Lay(m, "khuon"));
                 return Chay(exe, new[] { "-p", "--safe-mode", "--tools", "", "--strict-mcp-config", "--no-session-persistence", "--output-format", "json", "--json-schema", Lay(m, "khuon"), "--system-prompt", Lay(m, "quy_tac") }, Lay(m, "chu"), 240);
             default: return new Dictionary<string, object> { { "loi", "loi" } };
         }
+    }
+
+    static string[] ThamSoCodex()
+    {
+        var a = new List<string> { "exec", "--ignore-user-config", "--ignore-rules", "--ephemeral", "--skip-git-repo-check", "-s", "read-only", "--json", "--color", "never", "--output-schema", "{tep}/khuon.json" };
+        var c = new List<string> { "model_instructions_file=\"{tep}/quy-tac.md\"", "web_search=\"disabled\"", "model_reasoning_effort=\"low\"", "project_doc_max_bytes=0", "skills.bundled.enabled=false", "skills.include_instructions=false" };
+        foreach (string t in "shell_tool unified_exec code_mode_host apps plugins remote_plugin browser_use browser_use_external in_app_browser computer_use image_generation view_image multi_agent hooks goals tool_suggest skill_mcp_dependency_install workspace_dependencies sleep_tool".Split(' ')) c.Add("features." + t + "=false");
+        foreach (string x in c) { a.Add("-c"); a.Add(x); }
+        a.Add("-");
+        return a.ToArray();
     }
 
     // Bọc tham số đúng luật của Windows để dấu nháy, gạch chéo không bị hiểu sai
@@ -153,11 +174,13 @@ static class CauNoi
         catch (Exception) { }
     }
 
-    static Dictionary<string, object> Chay(string exe, string[] thamSo, string chu, int giay)
+    static Dictionary<string, object> Chay(string exe, string[] thamSo, string chu, int giay, string quyTac = null, string khuon = null)
     {
         string trong = Path.Combine(Path.GetTempPath(), "bke-ai-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(trong);
         tam = trong;
+        if (quyTac != null) { File.WriteAllText(Path.Combine(trong, "quy-tac.md"), quyTac, new UTF8Encoding(false)); File.WriteAllText(Path.Combine(trong, "khuon.json"), khuon, new UTF8Encoding(false)); }
+        thamSo = Array.ConvertAll(thamSo, s => s.Replace("{tep}", trong.Replace('\\', '/')));
         try
         {
             var i = new ProcessStartInfo(exe, string.Join(" ", Array.ConvertAll(thamSo, Boc))) { UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = trong, RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true };
