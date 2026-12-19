@@ -87,6 +87,11 @@ static class CauNoi
     }
 
     static Process dang;
+    static string tam;
+    static void Don(string d)
+    {
+        for (int i = 0; d != null && i < 10; i++) { try { if (Directory.Exists(d)) Directory.Delete(d, true); return; } catch (Exception) { Thread.Sleep(100); } }
+    }
     static int PhucVu()
     {
         Stream vao = Console.OpenStandardInput();
@@ -98,7 +103,7 @@ static class CauNoi
         if (than == null) return 0;
         var m = new JavaScriptSerializer { MaxJsonLength = int.MaxValue }.Deserialize<Dictionary<string, object>>(Encoding.UTF8.GetString(than));
         // Tiện ích ngắt kết nối (bấm Dừng, đóng trang) thì dừng Claude luôn
-        var canh = new Thread(() => { try { while (vao.ReadByte() >= 0) { } } catch (IOException) { } Giet(); Environment.Exit(0); }) { IsBackground = true };
+        var canh = new Thread(() => { try { while (vao.ReadByte() >= 0) { } } catch (IOException) { } Giet(); Don(tam); Environment.Exit(0); }) { IsBackground = true };
         canh.Start();
         Tra(Lam(m));
         return 0;
@@ -152,6 +157,7 @@ static class CauNoi
     {
         string trong = Path.Combine(Path.GetTempPath(), "bke-ai-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(trong);
+        tam = trong;
         try
         {
             var i = new ProcessStartInfo(exe, string.Join(" ", Array.ConvertAll(thamSo, Boc))) { UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = trong, RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true };
@@ -168,6 +174,6 @@ static class CauNoi
                 return new Dictionary<string, object> { { "code", p.ExitCode }, { "out", Encoding.UTF8.GetString(ra.ToArray()) }, { "err", e.Length > 2000 ? e.Substring(0, 2000) : e } };
             }
         }
-        finally { try { Directory.Delete(trong, true); } catch (Exception) { } }
+        finally { Don(trong); }
     }
 }
