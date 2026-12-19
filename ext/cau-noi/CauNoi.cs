@@ -90,6 +90,9 @@ static class CauNoi
     delegate bool XemCuaSo(IntPtr h, IntPtr l);
     [DllImport("user32.dll")] static extern bool EnumWindows(XemCuaSo f, IntPtr l);
     [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr h);
+    [DllImport("user32.dll")] static extern bool AllowSetForegroundWindow(int pid);
+    [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
     [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowText(IntPtr h, StringBuilder s, int n);
 
@@ -106,34 +109,46 @@ static class CauNoi
 
     internal static bool MoTrang(string exe, string thamSo, string diaChi)
     {
-        var cu = new HashSet<IntPtr>();
-        EnumWindows((h, l) => { cu.Add(h); return true; }, IntPtr.Zero);
-        Chep(diaChi);
-        using (Process.Start(exe, thamSo)) { }
-        string ten = Path.GetFileNameWithoutExtension(exe), truoc = null;
-        IntPtr moi = IntPtr.Zero;
-        // Đợi cửa sổ mới ra trước mặt và tiêu đề đứng yên, tức là đã sẵn sàng nhận phím
-        for (int t = 0, yen = 0; t < 12000 && yen < 500; t += 100)
+        string ten = Path.GetFileNameWithoutExtension(exe);
+        Func<List<IntPtr>> cuaSo = () =>
         {
+            var l = new List<IntPtr>();
+            EnumWindows((h, x) => { if (IsWindowVisible(h) && TieuDe(h) != "" && string.Equals(ChuongTrinh(h), ten, StringComparison.OrdinalIgnoreCase)) l.Add(h); return true; }, IntPtr.Zero);
+            return l;
+        };
+        List<IntPtr> cu = cuaSo();
+        LyDo = "";
+        Chep(diaChi);
+        AllowSetForegroundWindow(-1); // cho trình duyệt được đưa cửa sổ của nó lên trước
+        using (Process.Start(exe, thamSo)) { }
+        IntPtr moi = IntPtr.Zero;
+        for (int t = 0; t < 15000 && moi == IntPtr.Zero; t += 100) { Cho(100); moi = cuaSo().Find(h => !cu.Contains(h)); }
+        if (moi == IntPtr.Zero) { LyDo = "không thấy cửa sổ mới"; return false; }
+        // Cửa sổ mới có khi nằm phía sau: đưa lên trước, rồi đợi tiêu đề đứng yên, tức là đã sẵn sàng nhận phím
+        string truoc = null;
+        for (int t = 0, yen = 0; t < 8000 && yen < 400; t += 100)
+        {
+            if (GetForegroundWindow() != moi) SetForegroundWindow(moi);
             Cho(100);
-            IntPtr h = GetForegroundWindow();
-            string d = TieuDe(h);
-            bool dung = !cu.Contains(h) && d != "" && string.Equals(ChuongTrinh(h), ten, StringComparison.OrdinalIgnoreCase);
-            yen = dung && h == moi && d == truoc ? yen + 100 : 0;
-            moi = dung ? h : IntPtr.Zero; truoc = d;
+            string d = TieuDe(moi);
+            yen = GetForegroundWindow() == moi && d != "" && d == truoc ? yen + 100 : 0;
+            truoc = d;
         }
-        for (int lan = 0; lan < 2 && moi != IntPtr.Zero; lan++)
+        for (int lan = 0; lan < 3; lan++)
         {
             foreach (string phim in new[] { "^l", "^v", "{ENTER}" })
             {
-                if (GetForegroundWindow() != moi) return false;
+                if (GetForegroundWindow() != moi) { SetForegroundWindow(moi); Cho(150); }
+                if (GetForegroundWindow() != moi) { LyDo = "cửa sổ khác đang ở trước: " + ChuongTrinh(GetForegroundWindow()); return false; }
                 SendKeys.SendWait(phim);
                 Cho(150);
             }
             for (int t = 0; t < 2500; t += 100) { if (TieuDe(moi) != truoc) return true; Cho(100); }
         }
+        LyDo = "đã dán nhưng trang không đổi";
         return false;
     }
+    internal static string LyDo = "";
 
     internal static string TimTrinhDuyet(out string ten)
     {
@@ -345,12 +360,17 @@ class CuaSo : Form
             Location = new Point(r.Right - Width - P(12), r.Bottom - Height - P(12)); TopMost = true;
             bool duoc = exe != null && CauNoi.MoTrang(exe, "--new-window", ten == "Edge" ? "edge://extensions" : "chrome://extensions");
             if (duoc) CauNoi.Chep(CauNoi.TienIch);
-            bao.Text = duoc ? "Đã mở. Làm tiếp bước 2." : exe == null ? "Máy chưa có Chrome hoặc Edge." : "Nhấn Ctrl + V vào thanh địa chỉ rồi Enter.";
+            bao.Text = duoc ? "Đã mở. Làm tiếp bước 2." : exe == null ? "Máy chưa có Chrome hoặc Edge." : "Nhấn Ctrl + V vào thanh địa chỉ rồi Enter.\n(" + CauNoi.LyDo + ")";
             m.Enabled = true; m.Text = "Mở trang Tiện ích";
         });
         y += P(10); bao = Chu("", new Font("Segoe UI", 10.5f), 270, 330, xanh); y += P(44);
-        Buoc("2", "Bật \"Chế độ dành cho nhà phát triển\" (Developer mode).");
-        y += P(8);
+        Buoc("2", "Nhìn lên góc trên bên phải màn hình, bật \"Chế độ dành cho nhà phát triển\" (Developer mode) như hình:");
+        using (Stream s = Assembly.GetExecutingAssembly().GetManifestResourceStream("buoc-2.png"))
+        {
+            var hinh = new PictureBox { Image = new Bitmap(s), SizeMode = PictureBoxSizeMode.Zoom, BorderStyle = BorderStyle.FixedSingle, Left = P(58), Top = y, Size = new Size(P(318), P(56)) };
+            Controls.Add(hinh);
+            y = hinh.Bottom + P(18);
+        }
         Buoc("3", "Bấm \"Tải tiện ích đã giải nén\" (Load unpacked). Nhấn Ctrl + V vào ô Thư mục, rồi bấm Chọn thư mục. Đường dẫn đã chép sẵn; dán không được thì bấm nút này:");
         Button c = null;
         c = Nut("Chép lại đường dẫn", 58, 200, false, (s, e) => { CauNoi.Chep(CauNoi.TienIch); c.Text = "Đã chép"; });
