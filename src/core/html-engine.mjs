@@ -11,6 +11,8 @@ const VOID = new Set(['br', 'img', 'hr', 'input', 'wbr'])
 // Chèn vào bên trong các ô này thay vì phía sau chúng
 const INSERT_INSIDE = new Set(['td', 'th', 'li', 'body'])
 
+const GRID_ID = 'bke-cot'
+
 export const strip = s => s.replace(STRIP, '')
 const escText = t => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/\u00a0/g, '&nbsp;')
 export const escAttr = t => String(t).replace(/&/g, '&amp;').replace(/"/g, '&quot;')
@@ -289,6 +291,32 @@ export class HtmlDoc {
         next = this.#cuts(cuts)
         break
       }
+      // Bề rộng các cột của bảng, tính theo phần trăm
+      case 'cols': {
+        const e = this.#get(op.id), old = e.node.childNodes.filter(n => n.tagName === 'colgroup' && n.sourceCodeLocation)
+        const cap = e.node.childNodes.find(n => n.tagName === 'caption' && n.sourceCodeLocation), at = old[0]?.sourceCodeLocation.startOffset ?? cap?.sourceCodeLocation.endOffset ?? e.innerFrom
+        const cuts = old.map((n, k) => [n.sourceCodeLocation.startOffset, n.sourceCodeLocation.endOffset, k ? '' : this.#colgroup(op.widths)])
+        if (!old.length) cuts.push([at, at, this.#colgroup(op.widths)])
+        cuts.push([e.start.startOffset, e.start.endOffset, this.#startTag(e, { style: mergeStyle(this.#attr(e, 'style'), op.style) })])
+        next = this.#cuts(cuts)
+        break
+      }
+      // Chia lại cột của lưới ô, chỉ khi màn hình đủ rộng để điện thoại vẫn tự xếp dọc
+      case 'grid': {
+        const list = op.ids.map(id => this.#get(id)), map = this.#index(), kept = [...map.values()].find(e => e.tag === 'style' && this.#attr(e, 'id') === GRID_ID)
+        let css = kept ? before.slice(kept.innerFrom, kept.innerTo) : ''
+        const classes = e => (this.#attr(e, 'class') || '').split(/\s+/).filter(Boolean), own = classes(list[0]).find(c => /^bke-cot-\d+$/.test(c))
+        const name = own && list.every(e => classes(e).includes(own)) ? own : 'bke-cot-' + (Math.max(0, ...[...css.matchAll(/\.bke-cot-(\d+)/g)].map(m => +m[1])) + 1)
+        css = css.split('\n').filter(l => l && !l.includes(`.${name}{`)).concat(`@media(min-width:${op.min}px){.${name}{grid-template-columns:${op.columns}!important}}`).join('\n')
+        const cuts = list.map(e => [e.start.startOffset, e.start.endOffset, this.#startTag(e, { class: [...classes(e).filter(c => !/^bke-cot-\d+$/.test(c)), name].join(' ') })])
+        if (kept) cuts.push([kept.innerFrom, kept.innerTo, css])
+        else {
+          const head = [...map.values()].find(e => e.tag === 'head'), at = head ? head.innerTo : list[0].from
+          cuts.push([at, at, `<style id="${GRID_ID}">${css}</style>`])
+        }
+        next = this.#cuts(cuts)
+        break
+      }
       case 'charset': {
         const head = [...this.#index().values()].find(e => e.tag === 'head'), at = head ? head.innerFrom : /^\s*(<!doctype[^>]*>)?/i.exec(before)[0].length
         next = splice(at, at, '<meta charset="utf-8">')
@@ -313,6 +341,7 @@ export class HtmlDoc {
     return { patch: this.#patch(before, next), select }
   }
 
+  #colgroup(widths) { return `<colgroup>${widths.map(w => `<col style="width:${w}%">`).join('')}</colgroup>` }
   // Những gì trang phải lấy từ Internet
   external() {
     const web = u => (/^(https?:)?\/\//i.test(u || '') ? u.replace(/^\/\//, 'https://') : null), out = []
@@ -361,6 +390,13 @@ export class HtmlDoc {
   // Tìm phần tử nhỏ nhất bao trọn chỗ khác nhau giữa hai bản
   #patch(a, b) {
     if (a === b) return null
+    // Phần chia cột nằm ở đầu file: thay riêng để trang không phải nạp lại
+    const grid = src => { const e = [...this.#index(src).values()].find(x => x.tag === 'style' && this.#attr(x, 'id') === GRID_ID); return { id: e?.id, text: e ? src.slice(e.innerFrom, e.innerTo) : '', rest: e ? src.slice(0, e.from) + src.slice(e.to) : src } }
+    const ga = grid(a), gb = grid(b)
+    if (ga.text !== gb.text) {
+      const rest = this.#patch(ga.rest, gb.rest)
+      return rest?.type === 'reload' ? rest : { type: 'many', list: [...(rest ? [rest] : []), { type: 'style', id: gb.id || ga.id, name: GRID_ID, text: gb.text }] }
+    }
     const A = new Map(this.#index(a)), B = this.#index(b)
     let p = 0
     const min = Math.min(a.length, b.length)
@@ -383,7 +419,7 @@ export class HtmlDoc {
       }
     }
     // Nhiều chỗ sửa rải rác: vá từng chỗ để không làm mất trạng thái của trang
-    if (best && best.size > 1500 || best && A.get(best.id).tag === 'html') { const list = this.#fine(A, B, b); if (list) return { type: 'many', list } }
+    if (!best || best.size > 1500 || ['html', 'head', 'body'].includes(A.get(best.id).tag)) { const list = this.#fine(A, B, b); if (list) return { type: 'many', list } }
     if (!best || ['html', 'head', 'body'].includes(A.get(best.id).tag)) return { type: 'reload' }
     return { type: 'inner', id: best.id, html: best.html }
   }

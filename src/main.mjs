@@ -140,13 +140,14 @@ async function save(st) {
 }
 
 // Gửi lệnh cho trang đang sửa và chờ trả lời
-function ask(st, msg, wait = msg.cmd === 'fixAll' ? 180000 : 15000) {
+async function ask(st, msg, wait = msg.cmd === 'fixAll' ? 180000 : 15000) {
+  await st.reloading
   const frame = st.win.webContents.mainFrame.frames.find(f => f.url.startsWith('bke-doc://'))
-  if (!frame) return Promise.resolve(null)
+  if (!frame) return null
   return new Promise((res, rej) => {
     const n = ++st.n
     const timer = setTimeout(() => { st.waits.delete(n); rej(new Error('Trang không phản hồi')) }, wait)
-    st.waits.set(n, r => { clearTimeout(timer); r?.error ? rej(new Error(r.error)) : res(r) })
+    st.waits.set(n, Object.assign(r => { clearTimeout(timer); r?.error ? rej(new Error(r.error)) : res(r) }, { cmd: msg.cmd }))
     frame.send('agent', { n, msg })
   })
 }
@@ -189,6 +190,12 @@ ipcMain.on('agent:event', (e, ev) => {
   const st = docs.get(e.sender.id)
   if (!st) return
   if (ev.type === 'typing') { if (st.editing !== ev.on) { st.editing = ev.on; refresh(st) } return }
+  // Trang nạp lại: lệnh mới chờ nạp xong, lệnh đang chờ thì không còn ai trả lời
+  if (ev.type === 'reloading') { st.reloading = new Promise(r => { st.reloaded = r; setTimeout(r, 10000) }); return }
+  if (ev.type === 'loaded') {
+    st.reloaded?.(); st.reloading = null
+    for (const [n, done] of st.waits) { st.waits.delete(n); done(/^(commit|mode|undo|redo|undoMany|marks|patch)$/.test(done.cmd) ? { ok: true } : { error: 'Trang vừa nạp lại, hãy thử lại' }) }
+  }
   if (ev.type === 'link') { if (/^https?:\/\//i.test(ev.href)) shell.openExternal(ev.href); return }
   st.win.webContents.send('agent:event', ev)
 })

@@ -65,6 +65,8 @@ function startAgent() {
     p.setAttribute('d', 'M12 3v18M3 12h18M9 6l3-3 3 3M9 18l3 3 3-3M6 9l-3 3 3 3M18 9l3 3-3 3')
     s.append(p); mover.append(s)
   }
+  // Tay kéo ở mép trái, phải để co dãn khung chữ hoặc cột
+  const sides = ['trai', 'phai'].map(side => { const d = mk({ width: '12px', height: '34px', background: '#1b7fd1', border: '2px solid #fff', 'border-radius': '6px', cursor: 'ew-resize', 'pointer-events': 'auto', 'touch-action': 'none' }); d.title = 'Kéo để co dãn'; return { side, d } })
   const tap = mk({ height: '36px', padding: '0 14px', background: '#20302e', color: '#fff', font: '600 15px/36px "Segoe UI",sans-serif', cursor: 'pointer', 'pointer-events': 'auto', 'border-radius': '6px', 'white-space': 'nowrap' })
   // Phần tử bấm được (nút, thẻ, liên kết) chứa chỗ đang chọn
   function clicker(el) {
@@ -112,13 +114,18 @@ function startAgent() {
       const r = put(selBox, sel?.el, 3)
       const canSize = r && sel.id && !edit && (sel.kind === 'image' || sel.kind === 'box')
       css(grip, { display: canSize ? 'block' : 'none', left: (r?.right ?? 0) - 7 + 'px', top: (r?.bottom ?? 0) - 7 + 'px' })
+      const fit = sel?.id && sel.fit?.el.isConnected && !move ? sel.fit : null, f = fit?.el.getBoundingClientRect()
+      for (const { side, d } of sides) {
+        const on = fit?.[side] && f.width, top = on && Math.max(f.top, 0), bottom = on && Math.min(f.bottom, innerHeight)
+        css(d, on && bottom > top ? { display: 'block', left: Math.max(0, Math.min(innerWidth - 12, (side === 'trai' ? f.left : f.right) - 6)) + 'px', top: (top + bottom) / 2 - 17 + 'px' } : { display: 'none' })
+      }
       const canMove = r && sel.id && sel.kind !== 'svgtext'
       css(mover, { display: canMove ? 'block' : 'none', left: Math.max(0, (r?.left ?? 0) - 3) + 'px', top: (r && r.top < 31 ? Math.min(r.bottom + 3, innerHeight - 28) : (r?.top ?? 0) - 31) + 'px' })
       const c = r && sel.click?.isConnected && !drag && !move ? sel.click.getBoundingClientRect() : null
       if (c) css(tap, { left: Math.max(4, Math.min(c.left, innerWidth - 150)) + 'px', top: (c.bottom + 46 < innerHeight ? c.bottom + 8 : c.top - 78) + 'px' })
       css(tap, { display: c ? 'block' : 'none' })
       drawn = !!(sel || hover)
-    } else if (drawn) { for (const b of [hoverBox, selBox, grip, mover, tap]) css(b, { display: 'none' }); drawn = false }
+    } else if (drawn) { for (const b of [hoverBox, selBox, grip, mover, tap, ...sides.map(s => s.d)]) css(b, { display: 'none' }); drawn = false }
     requestAnimationFrame(draw)
   }
   requestAnimationFrame(draw)
@@ -155,6 +162,7 @@ function startAgent() {
   function report() {
     if (!sel) return send({ type: 'select', sel: null })
     let el = sel.el
+    if (!drag) sel.fit = sizing()
     if (edit) {
       const f = getSelection().focusNode, n = f?.nodeType === 1 ? f : f?.parentElement
       if (n && edit.el.contains(n)) el = n
@@ -169,6 +177,68 @@ function startAgent() {
       },
     })
   }
+  // ---- Co dãn: tìm thứ nên thay đổi bề rộng khi kéo mép của chỗ đang chọn ----
+  const num = v => parseFloat(v) || 0
+  const inside = (p, c = getComputedStyle(p)) => p.clientWidth - num(c.paddingLeft) - num(c.paddingRight)
+  const fills = n => n.getBoundingClientRect().width >= inside(n.parentElement) - 3
+  // Các cột của lưới ô và cột mà ô này đang chiếm
+  function gridOf(item) {
+    const g = item.parentElement, c = g && !isPage(g) && getComputedStyle(g)
+    if (!c || !/grid$/.test(c.display) || !idOf(g) || /absolute|fixed/.test(getComputedStyle(item).position)) return null
+    const cols = c.gridTemplateColumns.split(' ').map(num), gap = num(c.columnGap)
+    if (cols.length < 2 || cols.some(w => w < 1)) return null
+    const r = item.getBoundingClientRect()
+    let x = g.getBoundingClientRect().left + num(c.borderLeftWidth) + num(c.paddingLeft), from = -1, to = -1
+    cols.forEach((w, i) => { if (r.left < x + w - 2 && from < 0) from = i; if (r.right > x + 2) to = i; x += w + gap })
+    return from < 0 || to < from ? null : { el: item, type: 'luoi', grid: g, cols, from, to, trai: from > 0, phai: to < cols.length - 1 }
+  }
+  function sizing() {
+    if (!sel?.id || sel.kind === 'image' || sel.kind === 'svgtext') return null
+    let el = sel.el
+    while (/^(inline|contents)$/.test(getComputedStyle(el).display) && !isPage(el.parentElement)) el = el.parentElement
+    const cell = el.closest('td,th'), table = cell?.closest('table')
+    if (table && idOf(table)) {
+      const a = cell.getBoundingClientRect(), b = table.getBoundingClientRect()
+      return { el: cell, type: 'cot', table, trai: a.left > b.left + 8, phai: a.right < b.right - 8 }
+    }
+    for (let n = el; n.parentElement && !isPage(n); n = n.parentElement) { const g = gridOf(n); if (g) return g; if (!fills(n)) break }
+    // Khung chỉ bọc đúng đoạn này thì giãn cả khung
+    const text = n => liveText(n).trim().length
+    while (fills(el) && !isPage(el.parentElement) && idOf(el.parentElement) && text(el.parentElement) === text(el)) el = el.parentElement
+    return idOf(el) ? { el, type: 'khung', phai: true } : null
+  }
+  // Bảng có ô gộp: dò xem mỗi ô nằm ở cột nào
+  function columnsOf(table) {
+    const taken = [], cells = []
+    ;[...table.rows].forEach((row, y) => {
+      let x = 0
+      for (const c of row.cells) {
+        while (taken[y]?.[x]) x++
+        for (let j = 0; j < c.rowSpan; j++) for (let i = 0; i < c.colSpan; i++) (taken[y + j] ||= [])[x + i] = true
+        cells.push({ c, x, n: c.colSpan }); x += c.colSpan
+      }
+    })
+    const count = Math.max(...cells.map(k => k.x + k.n)), w = Array(count).fill(0)
+    for (const k of cells) if (k.n === 1) w[k.x] = Math.max(w[k.x], k.c.getBoundingClientRect().width)
+    const rest = w.filter(v => !v).length, left = table.getBoundingClientRect().width - w.reduce((a, b) => a + b, 0)
+    return { cells, widths: w.map(v => v || Math.max(20, left / rest)) }
+  }
+  // Trang tự đổi số cột khi màn hình hẹp thì chỉ áp dụng cho màn hình rộng. 0: luôn áp dụng
+  function wideFrom(g) {
+    let min = 0
+    const look = (rules, from) => {
+      for (const r of rules) {
+        if (r.media) { const m = r.conditionText.match(/\((min|max)-width:\s*([\d.]+)(px|r?em)\)/); look(r.cssRules, m ? num(m[2]) * (m[3] === 'px' ? 1 : 16) + (m[1] === 'max' ? 1 : 0) : from); continue }
+        const v = r.style?.gridTemplateColumns || r.style?.gridTemplate
+        if (v) { try { if (g.matches(r.selectorText)) min = Math.max(min, from, /auto-fi/.test(v) ? 641 : 0) } catch { /* bộ chọn lạ */ } }
+        if (r.cssRules && !r.style) look(r.cssRules, from)
+      }
+    }
+    for (const s of document.styleSheets) { if (s.ownerNode?.id === 'bke-cot') continue; try { look(s.cssRules, 0) } catch { min = Math.max(min, 641) } }
+    if (/auto-fi/.test(g.style.gridTemplateColumns)) min = Math.max(min, 641)
+    return Math.min(Math.ceil(min), innerWidth)
+  }
+
   function select(el, kind) {
     endTrial()
     sel = el ? { el, kind, id: idOf(el), click: clicker(el) } : null
@@ -249,7 +319,14 @@ function startAgent() {
   }
 
   // ---- Chạy lệnh rồi cập nhật trang theo bản vá ----
+  const reload = () => { send({ type: 'reloading' }); location.reload() }
   function patchPage(p) {
+    if (p.type === 'style') {
+      let s = document.getElementById(p.name)
+      if (!s) { s = document.createElement('style'); s.id = p.name; document.head.append(s) }
+      s.setAttribute(ID, p.id); s.textContent = p.text
+      return true
+    }
     if (p.type === 'many') return p.list.every(patchPage)
     const el = p.type !== 'reload' && byId(p.id)
     if (!el) return false
@@ -259,7 +336,7 @@ function startAgent() {
   }
   async function op(o) {
     const r = await call('html:op', o), p = r.patch
-    if (p && !patchPage(p)) { location.reload(); return r }
+    if (p && !patchPage(p)) { reload(); return r }
     if (r.select) {
       const el = byId(r.select), k = el && target(el)
       select(el, k?.el === el ? k.kind : 'box')
@@ -611,7 +688,7 @@ function startAgent() {
     fixAll: async m => { await commit(); return fixAll(m.skip) },
     marks: m => setMarks(m.on, m.skip),
     charset: async () => { await commit(); await op({ op: 'charset' }) },
-    patch: m => { if (m.patch && !patchPage(m.patch)) setTimeout(() => location.reload(), 0) },
+    patch: m => { if (m.patch && !patchPage(m.patch)) setTimeout(() => reload(), 0) },
     commit,
     mode: async m => { await commit(); mode = m.mode; sel = hover = null; report() },
     style: m => style(m.style),
@@ -736,6 +813,70 @@ function startAgent() {
     if (!d?.size) return
     putBack(d.el, 'style', d.style)
     then(() => op({ op: 'style', id: d.id, style: d.size }))
+  })
+
+  for (const { side, d } of sides) draggable(d, e => {
+    const f = sel.fit, base = { x: e.clientX, fit: f, kept: [] }, keep = el => base.kept.push([el, el.getAttribute('style')])
+    if (f.type === 'cot') {
+      const { cells, widths } = columnsOf(f.table), me = cells.find(k => k.c === f.el), i = side === 'trai' ? me.x - 1 : me.x + me.n - 1, t = f.table
+      const full = t.getBoundingClientRect().width, room = inside(t.parentElement)
+      keep(t)
+      base.style = { 'table-layout': 'fixed', width: full >= room * 0.97 ? '100%' : Math.round(full) + 'px', 'max-width': '100%', 'overflow-wrap': 'break-word' }
+      const temp = document.createElement('colgroup'), old = [...t.children].filter(n => n.nodeName === 'COLGROUP')
+      base.clean = () => { temp.remove(); old.forEach(n => (t.caption ? t.caption.after(n) : t.prepend(n))) }
+      old.forEach(n => n.remove()); t.caption ? t.caption.after(temp) : t.prepend(temp)
+      temp.append(...widths.map(() => document.createElement('col')))
+      const sum = widths.reduce((a, b) => a + b, 0), show = w => { w.forEach((v, k) => { temp.children[k].style.width = (v / sum) * 100 + '%' }); base.w = w }
+      for (const k in base.style) t.style.setProperty(k, base.style[k])
+      show(widths)
+      // Không thu hẹp tới mức chữ lòi ra khỏi ô
+      const spill = () => cells.filter(k => k.x <= i + 1 && k.x + k.n > i).some(k => k.c.scrollWidth > k.c.clientWidth + 1), was = spill()
+      base.go = dx => {
+        const pair = widths[i] + widths[i + 1], low = Math.min(40, widths[i], widths[i + 1]), a = Math.max(low, Math.min(pair - low, widths[i] + dx)), last = base.w
+        show(widths.map((v, k) => (k === i ? a : k === i + 1 ? pair - a : v)))
+        if (!was && spill()) show(last)
+      }
+      base.op = () => { let left = 100; const p = base.w.map((v, k) => { const x = k === base.w.length - 1 ? left : (v / sum) * 100, r = Math.round(x * 100) / 100; left -= r; return r }); return { op: 'cols', id: idOf(t), widths: p, style: base.style } }
+    } else if (f.type === 'luoi') {
+      const { grid, cols } = f, i = side === 'trai' ? f.from - 1 : f.to, total = cols.reduce((a, b) => a + b, 0), min = wideFrom(grid)
+      // Mỗi hàng là một lưới riêng thì đổi cả các hàng cùng kiểu cho thẳng cột
+      const rows = [...grid.parentElement.children].filter(n => idOf(n) && n.className === grid.className && n.nodeName === grid.nodeName && getComputedStyle(n).gridTemplateColumns.split(' ').length === cols.length)
+      const list = rows.includes(grid) ? rows : [grid]
+      list.forEach(keep)
+      const text = w => w.map(v => `minmax(0,${Math.round((v / total) * 1000) / 10}fr)`).join(' ')
+      base.go = dx => {
+        const pair = cols[i] + cols[i + 1], low = Math.min(40, cols[i], cols[i + 1]), a = Math.max(low, Math.min(pair - low, cols[i] + dx))
+        base.columns = text(cols.map((v, k) => (k === i ? a : k === i + 1 ? pair - a : v)))
+        for (const n of list) n.style.setProperty('grid-template-columns', base.columns, 'important')
+      }
+      const ids = list.map(idOf)
+      base.op = () => (min ? { op: 'grid', ids, columns: base.columns, min } : { op: 'multi', items: ids.map(id => ({ id, style: { 'grid-template-columns': base.columns } })) })
+    } else {
+      const el = f.el, c = getComputedStyle(el), p = el.parentElement, w0 = el.getBoundingClientRect().width, extra = c.boxSizing === 'border-box' ? 0 : w0 - num(c.width), row = /flex$/.test(getComputedStyle(p).display) && /^row/.test(getComputedStyle(p).flexDirection)
+      const room = /absolute|fixed/.test(c.position) ? document.documentElement.clientWidth - el.getBoundingClientRect().left : row ? el.getBoundingClientRect().width + Math.max(0, p.getBoundingClientRect().right - Math.max(...[...p.children].map(n => n.getBoundingClientRect().right))) : inside(p)
+      keep(el)
+      const set = w => { base.style = { width: Math.round(w - extra) + 'px', 'max-width': '100%', ...(c.height !== 'auto' && el.style.height ? { height: 'auto' } : {}), ...(row ? { flex: '0 0 auto' } : {}) }; for (const k in base.style) el.style.setProperty(k, base.style[k]) }
+      // Khung canh giữa nở ra cả hai bên nên phải đi nhanh gấp đôi mới theo kịp chuột
+      const k0 = el.getBoundingClientRect().right
+      set(Math.max(30, w0 - 10)); const speed = Math.abs(k0 - el.getBoundingClientRect().right) > 7 ? 1 : 2
+      set(w0); base.style = null
+      base.go = dx => { base.full = w0 + dx * speed > room + 12; set(Math.max(30, Math.min(Math.max(room, w0), w0 + dx * speed))) }
+      base.op = () => base.style && { op: 'style', id: idOf(el), style: base.style }
+    }
+    drag = base
+  }, e => {
+    if (!drag || (!drag.moved && Math.abs(e.clientX - drag.x) < 3)) return
+    drag.moved = true
+    drag.go(e.clientX - drag.x)
+  }, () => {
+    const b = drag
+    const o = b?.moved && b.op()
+    drag = null
+    if (!b) return
+    b.clean?.()
+    for (const [el, s] of b.kept) putBack(el, 'style', s)
+    if (b.full) note('Khung đã rộng hết chỗ. Muốn rộng hơn nữa, bấm Khối ▾ rồi Chọn khung lớn hơn.')
+    if (o) then(async () => { await commit(); await op(o) })
   })
 
   tap.addEventListener('pointerdown', e => e.preventDefault())

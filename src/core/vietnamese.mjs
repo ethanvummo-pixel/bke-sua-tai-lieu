@@ -82,8 +82,10 @@ function cutSyllables(s) {
   return out
 }
 
+// Sau các từ này hay có ký hiệu một chữ cái: "số m", "thứ i"
+const BEFORE_SIGN = /^(số|độ|thứ|là|và|cỡ|hệ|tổ|cụ|lỗ|đó)$/i
 function joinParts(p, sure) {
-  const out = []
+  const out = [], heads = []
   let strong = 0, weak = 0
   for (let i = 0; i < p.length;) {
     let n = 1
@@ -95,11 +97,11 @@ function joinParts(p, sure) {
       // Chắc chắn: có mẩu không thể tự đứng thành từ, như "ng", "nă", "iệ"
       if (odd.some(x => x.length > 1) || (odd.length && k > 2)) { strong++; n = k; break }
       // Chưa chắc: chỉ một chữ cái đứng riêng, có thể là ký hiệu như "hằng số t", "thứ i", "phương án B ở"
-      if (k === 2 && (sure || MARKED.test(w)) && (/^[cmnptouiy]$/i.test(tail) || (odd.length && part[0].length === 1))) { weak++; n = k; break }
+      if (k === 2 && (sure || MARKED.test(w)) && (/^[cmnptouiy]$/i.test(tail) || (odd.length && part[0].length === 1))) { weak++; n = k; if (/^[a-z]$/.test(tail) && MARKED.test(part[0]) && !BEFORE_SIGN.test(part[0])) heads.push(part[0].toLowerCase()); break }
     }
     out.push(p.slice(i, i + n).join('')); i += n
   }
-  return { out, strong, weak }
+  return { out, strong, weak, heads }
 }
 
 // Trả về chữ đã ghép và loại lỗi gặp phải
@@ -110,15 +112,19 @@ export function tidy(s) {
     .replace(/([aăâeêioôơuưyAĂÂEÊIOÔƠUƯY])([\u00b4\u02dc])(?=\p{L})/gu, (_, a, m) => a + (m === '\u00b4' ? '\u0301' : '\u0303')).normalize('NFC')
   if (t !== s) kinds.add('tachdau')
   const glued = t.replace(/(\p{L})[\u200b\ufeff\u2060]+(?=\p{L})/gu, '$1')
+  // Con số, dấu phẩy chia câu thành nhiều mẩu nên phải gom dấu hiệu của cả câu: "Mỗi ngà y 30 phú t, trong 21 ngà y"
+  const RUN = /\p{L}+(?: \p{L}+)+/gu, heads = (glued.match(RUN) || []).flatMap(r => joinParts(r.split(' '), false).heads)
+  const split = new Set(heads).size >= 2 && heads.length * 5 >= glued.split(/\s+/).length
   const joined = glued
     // Từng chữ cái cách nhau một dấu cách
     .replace(/(?<![\p{L}\p{N}])\p{L}(?:[ \u00a0]\p{L}){3,}(?![\p{L}\p{N}])/gu, run => {
       const w = run.replace(/[ \u00a0]/g, ''), cut = MARKED.test(w) && cutSyllables(w)
       return cut && w.length / cut.length >= 2 ? cut.join(' ') : run
     })
-    .replace(/\p{L}+(?: \p{L}+)+/gu, run => {
+    .replace(RUN, run => {
       const p = run.split(' ')
       const first = joinParts(p, false)
+      if (!first.strong && split && first.weak) return first.out.join(' ')
       if (!first.strong && !(first.weak >= 3 && first.weak * 3 >= p.length)) return run
       // Đã chắc câu này bị tách thì ghép cả từ không dấu, như "N am"
       return joinParts(p, true).out.join(' ')

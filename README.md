@@ -14,6 +14,7 @@ Sau khi cài, app tự tải bản mới và hiện nút để cập nhật.
 
 - Bấm vào chữ là gõ được. Đổi font, cỡ, màu, màu nền, căn lề.
 - Thêm, thay, kéo to nhỏ hình. Kéo khung chữ sang chỗ khác.
+- Kéo vạch xanh ở mép để giãn khung chữ, giãn cột của bảng và cột của các ô.
 - Xem trước trên máy tính và điện thoại.
 - Xuất HTML sang PDF và PDF sang HTML.
 - Khám lỗi: tìm chữ đè hình, chữ tràn khung, font thiếu dấu, chữ kiểu cũ (.VnTime, VNI), hình mất, và sửa giúp.
