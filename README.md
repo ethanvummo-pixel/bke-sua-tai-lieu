@@ -4,8 +4,8 @@ App Windows để sửa file HTML và PDF dễ như Word. Giao diện tiếng Vi
 
 ## Cài đặt
 
-1. Vào trang [bản mới nhất](https://github.com/ethanvummo-pixel/bke-sua-tai-lieu/releases/latest).
-2. Tải file `Cai-dat-BKE-Sua-Tai-Lieu-....exe` và chạy.
+1. **[Bấm vào đây để tải](https://github.com/ethanvummo-pixel/bke-sua-tai-lieu/releases/latest/download/Cai-dat-BKE.exe)**.
+2. Mở file vừa tải, app tự cài rồi tự mở.
 3. App chưa có chữ ký số nên Windows có thể hiện cảnh báo. Nếu tải từ đúng trang này, bấm **Thông tin thêm** (More info), rồi **Vẫn chạy** (Run anyway).
 
 Sau khi cài, app tự tải bản mới và hiện nút để cập nhật.

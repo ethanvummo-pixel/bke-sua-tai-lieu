@@ -40,6 +40,9 @@ else {
 if (only) { console.log('Đã kiểm tra xong, chưa phát hành'); process.exit(0) }
 run('git', ['push', 'origin', 'HEAD'])
 // Đưa đủ file lên bản nháp rồi mới công bố, để không máy nào thấy bản dở dang
-run('gh', ['release', 'create', tag, ...files, '--draft', '--title', `Bản ${pkg.version}`, '--notes', notes, '--target', out('git', ['rev-parse', 'HEAD'])])
+// Bản sao tên cố định, để link tải trực tiếp không đổi qua các phiên bản
+const fixed = path.join(root, 'dist/Cai-dat-BKE.exe')
+fs.copyFileSync(path.join(root, exe), fixed)
+run('gh', ['release', 'create', tag, ...files, fixed, '--draft', '--title', `Bản ${pkg.version}`, '--notes', notes, '--target', out('git', ['rev-parse', 'HEAD'])])
 run('gh', ['release', 'edit', tag, '--draft=false', '--latest'])
 console.log('Đã phát hành ' + tag)
