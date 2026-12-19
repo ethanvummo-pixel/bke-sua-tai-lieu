@@ -97,7 +97,7 @@ function show(r) {
   $('svgEdit').hidden = true
   $('empty').hidden = true
   $('frame').hidden = r.kind !== 'html'; $('pdf').hidden = r.kind !== 'pdf'
-  if (r.kind === 'html') $('frame').src = r.url + '?t=' + Date.now()
+  if (r.kind === 'html') { if (bke.frame) bke.frame($('frame')); else $('frame').src = r.url + '?t=' + Date.now() }
   else {
     $('frame').src = 'about:blank'
     openPdf(r.info)
@@ -112,7 +112,8 @@ async function save() {
   if (isPdf()) await finishTyping()
   else if (!$('svgEdit').hidden) await svgDone()
   const r = await ask(bke.save())
-  if (r?.ok) toast((r.todo ? `Còn ${r.todo} chỗ ghi "[cần bổ sung]" chưa điền. ` : '') + (r.first ? `Đã lưu. Bản gốc được giữ ở file "${r.original}".` : 'Đã lưu.'))
+  const todo = r?.todo ? `Còn ${r.todo} chỗ ghi "[cần bổ sung]" chưa điền. ` : ''
+  if (r?.ok) toast(todo + (r.note || (r.first ? `Đã lưu. Bản gốc được giữ ở file "${r.original}".` : 'Đã lưu.')))
 }
 $('open').onclick = $('openBig').onclick = () => open()
 $('save').onclick = save
@@ -122,7 +123,7 @@ for (const b of document.querySelectorAll('[data-export]')) b.onclick = async ()
   if (isPdf()) await finishTyping()
   toast('Đang xuất file...')
   const r = await ask(bke.exportAs(b.dataset.export, b.dataset.paper))
-  if (r) toast(`Đã xuất "${r.name}".`, { label: 'Mở xem', run: () => bke.openOutside(r.file) })
+  if (r) toast(`Đã xuất "${r.name}".`, r.file && { label: 'Mở xem', run: () => bke.openOutside(r.file) })
   else if (r === null) $('toast').classList.remove('show')
 }
 for (const b of document.querySelectorAll('[data-menu]')) b.onclick = e => {
@@ -857,7 +858,7 @@ function drawAi() {
   const part = ai.busy ? 'aiBusy' : !ai.agreed ? 'aiStart' : ai.result ? 'aiDone' : 'aiWork'
   for (const p of ['aiStart', 'aiWork', 'aiBusy', 'aiDone']) $(p).hidden = p !== part
   $('aiFoot').hidden = !ai.agreed || ai.busy
-  $('aiConnect').textContent = ai.found ? 'Kết nối Claude' : 'Mở trang tải Claude Code'
+  $('aiConnect').textContent = ai.found ? 'Kết nối Claude' : ai.lack ? 'Kiểm tra lại' : 'Mở trang tải Claude Code'
   const s = ai.scope
   $('aiTarget').replaceChildren(s ? 'Đang sửa: ' : 'Hãy bấm vào đoạn chữ muốn sửa trên trang.', ...(s ? [el('b', { textContent: `"${s.label}"` })] : []))
   for (const b of document.querySelectorAll('#aiTasks button, #aiWider, #aiSend')) b.disabled = !s
@@ -881,7 +882,7 @@ async function toggleAi(on) {
   if (!on) return
   const s = await ask(bke.aiState())
   if (s) Object.assign(ai, s)
-  $('aiStartNote').textContent = ai.agreed || ai.found ? '' : 'Máy này chưa có Claude Code. Tải và cài xong, quay lại đây bấm kết nối.'
+  $('aiStartNote').textContent = ai.agreed || ai.found ? '' : ai.lack || 'Máy này chưa có Claude Code. Tải và cài xong, quay lại đây bấm kết nối.'
   drawAi(); aiScope()
 }
 function resetAi() { ai.result = null; ai.scope = null; toggleAi(false) }
@@ -891,7 +892,7 @@ $('aiClose').onclick = () => toggleAi(false)
 window.addEventListener('focus', async () => {
   if (!ai.open || ai.agreed || ai.found || ai.busy) return
   const s = await bke.aiState()
-  if (s?.found) { ai.found = true; $('aiStartNote').textContent = 'Đã thấy Claude Code. Bấm nút để kết nối.'; drawAi() }
+  if (s && !s.error) { Object.assign(ai, s); $('aiStartNote').textContent = ai.found ? 'Đã thấy Claude Code. Bấm nút để kết nối.' : ai.lack || $('aiStartNote').textContent; drawAi() }
 })
 
 // Chạy một việc có màn hình chờ; trả về null nếu bị dừng hoặc lỗi
@@ -906,12 +907,13 @@ async function aiRun(text, p) {
   else if (r?.stop) {
     if (r.stop !== 'dung') toast(r.text)
     if (r.stop === 'dang-nhap') ai.agreed = false
-    if (r.stop === 'chua-cai') ai.agreed = ai.found = false
+    if (r.stop === 'chua-cai' || r.stop === 'chua-cau-noi') { ai.agreed = ai.found = false; ai.lack = r.stop === 'chua-cau-noi' ? r.text : ''; $('aiStartNote').textContent = r.text }
   }
   drawAi()
   return !r || r.error || r.stop ? null : r
 }
 $('aiConnect').onclick = async () => {
+  if (!ai.found && ai.lack) { const s = await ask(bke.aiState()); if (s) Object.assign(ai, s); $('aiStartNote').textContent = ai.found ? 'Đã thấy. Bấm nút để kết nối.' : ai.lack || ''; return drawAi() }
   if (!ai.found) return ask(bke.openClaudePage())
   $('aiStartNote').textContent = ''
   if (!(await aiRun('Đang kết nối. Nếu trình duyệt mở trang đăng nhập Claude, hãy đăng nhập ở đó.', bke.aiConnect))) return

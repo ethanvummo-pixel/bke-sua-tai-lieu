@@ -1,0 +1,41 @@
+{
+  "manifest_version": 3,
+  "name": "BKE Sửa Tài Liệu (thử AI)",
+  "short_name": "BKE thử AI",
+  "description": "Sửa file HTML và PDF dễ như Word, ngay trên trình duyệt. File nằm trên máy của bạn, không tải lên mạng.",
+  "version": "0.0.0",
+  "minimum_chrome_version": "122",
+  "icons": {
+    "16": "icon16.png",
+    "48": "icon48.png",
+    "128": "icon128.png"
+  },
+  "action": {
+    "default_title": "Mở BKE Sửa Tài Liệu (thử AI)"
+  },
+  "background": {
+    "service_worker": "nen.js"
+  },
+  "permissions": [
+    "activeTab",
+    "nativeMessaging",
+    "unlimitedStorage"
+  ],
+  "host_permissions": [
+    "file:///*"
+  ],
+  "optional_host_permissions": [
+    "https://*/*",
+    "http://*/*"
+  ],
+  "sandbox": {
+    "pages": [
+      "trang.html"
+    ]
+  },
+  "content_security_policy": {
+    "extension_pages": "script-src 'self' 'wasm-unsafe-eval'; object-src 'self'",
+    "sandbox": "sandbox allow-scripts allow-forms allow-modals; default-src * data: blob: 'unsafe-inline' 'unsafe-eval'; script-src * data: blob: 'unsafe-inline' 'unsafe-eval'"
+  },
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAiNTMN19OUS1tE5uU3/zkBbdpPvWrIoycflQTkTMQEWpkz4vQIvtbtn8UljBFORaC/PvGxYjiPsYoVbh4U+I2Lu8ysPf4aCOr+vqVH48ZvB3+ZU7yDCl6AjI6yJhfGEl+zOgddYTsViBd1iHdJMRXQbLZmC2Nvim70sTEKJ4Ko1513FU2ZwnVHi4HulnxaKqgNk/Dq5r/N3PDCRMytZ/e+DHqmYHxUdlTeZsg+YWnYhDiC73RhHJgwaMlWfnzjN460ugbtGSX3tnCzv9C3UvTH+nF/9Px/4cDyiIR2UxeyBiH5u8678IXwR9tin85LMZDFFnUGFGiJyasg5acbn9r1QIDAQAB"
+}

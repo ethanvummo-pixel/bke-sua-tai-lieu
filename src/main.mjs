@@ -8,8 +8,10 @@ import { vietFamilies } from './core/fonts.mjs'
 import { update, startUpdater, checkNow, installNow, takeReopen } from './core/updater.mjs'
 import { bundle } from './core/bundle.mjs'
 import { tidy } from './core/vietnamese.mjs'
-import { write } from './core/ai.mjs'
-import { askClaude, findClaude, loggedIn, login, aiError } from './core/claude.mjs'
+import { assist } from './core/ai.mjs'
+import { loggedIn, login } from './core/claude.mjs'
+import { findClaude } from './core/chay-claude.mjs'
+import { AiError, aiError } from './core/ai-loi.mjs'
 import { kindOf, decodeHtml, encodeHtml, safeWrite, keepOriginal, hasOriginal, originalPath, stamp } from './core/files.mjs'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
@@ -226,7 +228,7 @@ const agreed = () => fs.readFile(aiFile(), 'utf8').then(t => JSON.parse(t).agree
 async function job(st, fn) {
   st.job?.abort()
   const me = st.job = new AbortController()
-  try { return await fn(me.signal) } catch (e) { if (e instanceof Error && e.constructor.name === 'AiError') return { stop: e.code, text: e.message }; throw e } finally { if (st.job === me) st.job = null }
+  try { return await fn(me.signal) } catch (e) { if (e instanceof AiError) return { stop: e.code, text: e.message }; throw e } finally { if (st.job === me) st.job = null }
 }
 handle('ai:state', async () => ({ agreed: await agreed(), found: !!findClaude() }))
 handle('ai:connect', st => job(st, async signal => {
@@ -239,19 +241,7 @@ handle('ai:stop', st => { st.job?.abort() })
 handle('ai:scope', (st, id) => st.html?.scope(id))
 handle('ai:write', (st, o) => job(st, async signal => {
   if (!(await agreed())) throw aiError('dang-nhap')
-  await commit(st)
-  const doc = st.html, src = doc.s, at = o.scope ?? doc.scope(o.id, o.task === 'buoc')?.id
-  if (!at) throw new Error('Hãy bấm vào một đoạn chữ trước.')
-  const r = await write(src, at, { ...o, send: askClaude, signal })
-  if (signal.aborted) throw aiError('dung')
-  await commit(st)
-  if (st.html !== doc || doc.s !== src) throw new Error('Tài liệu vừa thay đổi trong lúc AI viết nên kết quả bị bỏ. Hãy thử lại.')
-  const done = doc.run({ op: 'ai', items: r.items })
-  if (!done.patch) throw new Error('AI thấy phần này đã ổn nên không sửa gì.')
-  st.aiAfter = doc.s
-  refresh(st)
-  await ask(st, { cmd: 'patch', patch: done.patch })
-  return { summary: r.summary, items: r.items, scope: at, touched: done.touched, cut: r.cut, todo: JSON.stringify(r.items).split('[cần bổ sung:').length - 1 }
+  return assist(o, { signal, commit: () => commit(st), doc: () => st.html, show: async (doc, patch) => { st.aiAfter = doc.s; refresh(st); await ask(st, { cmd: 'patch', patch }) } })
 }))
 // Trả lại như cũ, chỉ khi từ lúc AI viết xong chưa ai sửa gì thêm
 handle('ai:back', async st => {

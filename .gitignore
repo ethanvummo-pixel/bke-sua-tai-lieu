@@ -1,4 +1,6 @@
 node_modules/
 dist/
+dist-ext*/
+dist-cau-noi/
 # Bài thử dùng tài liệu nội bộ, chỉ giữ trên máy
 test/

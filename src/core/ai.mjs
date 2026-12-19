@@ -1,6 +1,7 @@
 // Soạn yêu cầu cho AI, kiểm tra câu trả lời, sai khuôn thì cho thử lại một lần
 import { outline, describe, checkAnswer } from './outline.mjs'
-import { AiError } from './claude.mjs'
+import { AiError, aiError } from './ai-loi.mjs'
+import { askClaude } from './claude.mjs'
 
 const RULES = `Bạn là trợ lý biên tập trong một app sửa tài liệu. Bạn nhận cả tài liệu, chia thành khối có mã số. Mỗi khối có một hay nhiều ô chữ, viết dạng mảng JSON. Khung là nhóm gồm nhiều khối.
 
@@ -48,4 +49,19 @@ export async function write(src, pick, { task, want, before, note, send, signal 
     if (!r.items.length) throw new AiError('khong-lam', 'AI chưa làm được: ' + (r.summary || 'hãy đổi cách yêu cầu.'))
     return { ...r, cut: d.cut }
   }
+}
+
+// Một lần nhờ AI, dùng chung cho app và tiện ích. Tài liệu đổi giữa chừng thì bỏ kết quả
+export async function assist(o, { signal, commit, doc: current, show }) {
+  await commit()
+  const doc = current(), src = doc.s, at = o.scope ?? doc.scope(o.id, o.task === 'buoc')?.id
+  if (!at) throw new Error('Hãy bấm vào một đoạn chữ trước.')
+  const r = await write(src, at, { ...o, send: askClaude, signal })
+  if (signal.aborted) throw aiError('dung')
+  await commit()
+  if (current() !== doc || doc.s !== src) throw new Error('Tài liệu vừa thay đổi trong lúc AI viết nên kết quả bị bỏ. Hãy thử lại.')
+  const done = doc.run({ op: 'ai', items: r.items })
+  if (!done.patch) throw new Error('AI thấy phần này đã ổn nên không sửa gì.')
+  await show(doc, done.patch)
+  return { summary: r.summary, items: r.items, scope: at, touched: done.touched, cut: r.cut, todo: JSON.stringify(r.items).split('[cần bổ sung:').length - 1 }
 }

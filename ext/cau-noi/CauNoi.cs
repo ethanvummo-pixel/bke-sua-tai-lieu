@@ -1,0 +1,173 @@
+// Cầu nối giữa tiện ích BKE Sửa Tài Liệu và Claude Code nguyên bản có trên máy.
+// Bấm đúp: tự cài cho tài khoản Windows này. Trình duyệt gọi: nhận đúng một việc, chạy Claude Code, trả kết quả.
+// Chỉ làm được bốn việc cố định bên dưới; Claude luôn chạy với mọi công cụ bị tắt, trong một thư mục trống.
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
+using System.Reflection;
+using System.Text;
+using System.Threading;
+using System.Threading.Tasks;
+using System.Web.Script.Serialization;
+using System.Windows.Forms;
+using Microsoft.Win32;
+
+[assembly: AssemblyTitle("Cầu nối BKE với Claude Code")]
+[assembly: AssemblyProduct("BKE Sửa Tài Liệu")]
+[assembly: AssemblyVersion("0.1.0.0")]
+
+static class CauNoi
+{
+    const string Ten = "vn.bke.cau_noi", Goc = "chrome-extension://jkdgepnedhlfeacfjddeahjablfghfib/";
+    static readonly string[] TrinhDuyet = { @"Software\Google\Chrome", @"Software\Microsoft\Edge", @"Software\Chromium" };
+    static string ThuMuc { get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "BKE Cau Noi"); } }
+
+    [STAThread]
+    static int Main(string[] a)
+    {
+        if (a.Length > 0 && a[0].StartsWith("chrome-extension://")) return a[0] == Goc ? PhucVu() : 1;
+        bool im = Array.IndexOf(a, "--im") >= 0, go = Array.IndexOf(a, "--go") >= 0;
+        try
+        {
+            string noi = go ? Go() : Cai();
+            if (!im) MessageBox.Show(noi, "Cầu nối BKE", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            return 0;
+        }
+        catch (Exception e)
+        {
+            if (!im) MessageBox.Show("Chưa làm được: " + e.Message, "Cầu nối BKE", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            return 1;
+        }
+    }
+
+    static string Cai()
+    {
+        Directory.CreateDirectory(ThuMuc);
+        string toi = Assembly.GetExecutingAssembly().Location, dich = Path.Combine(ThuMuc, "Cau-noi-Claude.exe"), khai = Path.Combine(ThuMuc, Ten + ".json");
+        if (!string.Equals(toi, dich, StringComparison.OrdinalIgnoreCase)) File.Copy(toi, dich, true);
+        var d = new Dictionary<string, object> { { "name", Ten }, { "description", "Cau noi BKE voi Claude Code" }, { "path", dich }, { "type", "stdio" }, { "allowed_origins", new[] { Goc } } };
+        File.WriteAllText(khai, new JavaScriptSerializer().Serialize(d), new UTF8Encoding(false));
+        foreach (string b in TrinhDuyet) using (RegistryKey k = Registry.CurrentUser.CreateSubKey(b + @"\NativeMessagingHosts\" + Ten)) k.SetValue("", khai);
+        return "Đã cài xong cầu nối.\n\n" + (TimClaude() == null ? "Nhưng máy này chưa có Claude Code. Hãy cài Claude Code trước khi dùng Trợ lý AI." : "Hãy quay lại trình duyệt, mở Trợ lý AI và bấm Kết nối Claude.") + "\n\nMuốn gỡ: chạy file Go-cau-noi.cmd.";
+    }
+
+    static string Go()
+    {
+        foreach (string b in TrinhDuyet) Registry.CurrentUser.DeleteSubKeyTree(b + @"\NativeMessagingHosts\" + Ten, false);
+        foreach (string f in new[] { Ten + ".json", "Cau-noi-Claude.exe" }) { string p = Path.Combine(ThuMuc, f); if (File.Exists(p)) File.Delete(p); }
+        if (Directory.Exists(ThuMuc) && Directory.GetFileSystemEntries(ThuMuc).Length == 0) Directory.Delete(ThuMuc);
+        return "Đã gỡ cầu nối. Claude Code và tài khoản của bạn vẫn giữ nguyên.";
+    }
+
+    static string TimClaude()
+    {
+        var noi = new List<string> { Path.Combine(Environment.GetEnvironmentVariable("USERPROFILE") ?? "", @".local\bin") };
+        noi.AddRange((Environment.GetEnvironmentVariable("PATH") ?? "").Split(';'));
+        foreach (string d in noi)
+        {
+            try { string f = Path.Combine(d.Trim().Trim('"'), "claude.exe"); if (Path.IsPathRooted(f) && File.Exists(f)) return f; } catch (ArgumentException) { }
+        }
+        return null;
+    }
+
+    // ---- Nói chuyện với trình duyệt: 4 byte độ dài rồi tới JSON ----
+    static byte[] DocDu(Stream s, int n)
+    {
+        var b = new byte[n];
+        for (int i = 0; i < n;) { int k = s.Read(b, i, n - i); if (k <= 0) return null; i += k; }
+        return b;
+    }
+
+    static void Tra(Dictionary<string, object> r)
+    {
+        byte[] b = new UTF8Encoding(false).GetBytes(new JavaScriptSerializer { MaxJsonLength = int.MaxValue }.Serialize(r));
+        if (b.Length > 1000000) { Tra(new Dictionary<string, object> { { "loi", "loi" } }); return; }
+        using (Stream o = Console.OpenStandardOutput()) { o.Write(BitConverter.GetBytes(b.Length), 0, 4); o.Write(b, 0, b.Length); o.Flush(); }
+    }
+
+    static Process dang;
+    static int PhucVu()
+    {
+        Stream vao = Console.OpenStandardInput();
+        byte[] dau = DocDu(vao, 4);
+        if (dau == null) return 0;
+        int dai = BitConverter.ToInt32(dau, 0);
+        if (dai <= 0 || dai > 8000000) return 1;
+        byte[] than = DocDu(vao, dai);
+        if (than == null) return 0;
+        var m = new JavaScriptSerializer { MaxJsonLength = int.MaxValue }.Deserialize<Dictionary<string, object>>(Encoding.UTF8.GetString(than));
+        // Tiện ích ngắt kết nối (bấm Dừng, đóng trang) thì dừng Claude luôn
+        var canh = new Thread(() => { try { while (vao.ReadByte() >= 0) { } } catch (IOException) { } Giet(); Environment.Exit(0); }) { IsBackground = true };
+        canh.Start();
+        Tra(Lam(m));
+        return 0;
+    }
+
+    static string Lay(Dictionary<string, object> m, string k) { object v; return m.TryGetValue(k, out v) ? v as string ?? "" : ""; }
+
+    static Dictionary<string, object> Lam(Dictionary<string, object> m)
+    {
+        string exe = TimClaude(), viec = Lay(m, "viec");
+        if (viec == "co-khong") return new Dictionary<string, object> { { "claude", exe != null } };
+        if (exe == null) return new Dictionary<string, object> { { "loi", "chua-cai" } };
+        switch (viec)
+        {
+            case "trang-thai": return Chay(exe, new[] { "auth", "status", "--json" }, "", 30);
+            case "dang-nhap": return Chay(exe, new[] { "auth", "login" }, "", 600);
+            case "viet":
+                return Chay(exe, new[] { "-p", "--safe-mode", "--tools", "", "--strict-mcp-config", "--no-session-persistence", "--output-format", "json", "--json-schema", Lay(m, "khuon"), "--system-prompt", Lay(m, "quy_tac") }, Lay(m, "chu"), 240);
+            default: return new Dictionary<string, object> { { "loi", "loi" } };
+        }
+    }
+
+    // Bọc tham số đúng luật của Windows để dấu nháy, gạch chéo không bị hiểu sai
+    static string Boc(string s)
+    {
+        var b = new StringBuilder("\"");
+        int cheo = 0;
+        foreach (char c in s)
+        {
+            if (c == '\\') { cheo++; continue; }
+            b.Append('\\', c == '"' ? cheo * 2 + 1 : cheo).Append(c);
+            cheo = 0;
+        }
+        return b.Append('\\', cheo * 2).Append('"').ToString();
+    }
+
+    static void Giet()
+    {
+        Process p = dang;
+        if (p == null) return;
+        try
+        {
+            if (p.HasExited) return;
+            using (Process t = Process.Start(new ProcessStartInfo("taskkill.exe", "/PID " + p.Id + " /T /F") { UseShellExecute = false, CreateNoWindow = true })) t.WaitForExit(5000);
+            if (!p.HasExited) p.Kill();
+        }
+        catch (Exception) { }
+    }
+
+    static Dictionary<string, object> Chay(string exe, string[] thamSo, string chu, int giay)
+    {
+        string trong = Path.Combine(Path.GetTempPath(), "bke-ai-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(trong);
+        try
+        {
+            var i = new ProcessStartInfo(exe, string.Join(" ", Array.ConvertAll(thamSo, Boc))) { UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = trong, RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true };
+            using (Process p = Process.Start(i))
+            {
+                dang = p;
+                var ra = new MemoryStream(); var loi = new MemoryStream();
+                Task t1 = p.StandardOutput.BaseStream.CopyToAsync(ra), t2 = p.StandardError.BaseStream.CopyToAsync(loi);
+                byte[] b = new UTF8Encoding(false).GetBytes(chu);
+                try { p.StandardInput.BaseStream.Write(b, 0, b.Length); p.StandardInput.BaseStream.Close(); } catch (IOException) { }
+                if (!p.WaitForExit(giay * 1000)) { Giet(); return new Dictionary<string, object> { { "loi", "cham" } }; }
+                Task.WaitAll(new[] { t1, t2 }, 5000);
+                string e = Encoding.UTF8.GetString(loi.ToArray());
+                return new Dictionary<string, object> { { "code", p.ExitCode }, { "out", Encoding.UTF8.GetString(ra.ToArray()) }, { "err", e.Length > 2000 ? e.Substring(0, 2000) : e } };
+            }
+        }
+        finally { try { Directory.Delete(trong, true); } catch (Exception) { } }
+    }
+}

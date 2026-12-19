@@ -71,13 +71,17 @@ export function allFaces() {
   return faces
 }
 
+// Trong trình duyệt, danh sách font do tiện ích đưa vào
+export const setFaces = list => { faces = list; memos.forEach(m => m.clear()) }
+
 // Các họ font gõ được đủ dấu tiếng Việt
 export const vietFamilies = () => [...new Set(allFaces().filter(f => f.viet && f.family).map(f => f.family))].sort((a, b) => a.localeCompare(b))
 
 const norm = s => s.toLowerCase().replace(/[\s_,-]|mt$|^ps/g, '')
 export const cleanName = n => n.replace(/^[A-Z]{6}\+/, '')
 
-const memo = fn => { const m = new Map(); return (...a) => { const k = a.join('|'); if (!m.has(k)) m.set(k, fn(...a)); return m.get(k) } }
+const memos = []
+const memo = fn => { const m = new Map(); memos.push(m); return (...a) => { const k = a.join('|'); if (!m.has(k)) m.set(k, fn(...a)); return m.get(k) } }
 
 export const pickFace = memo((family, bold, italic) => {
   const n = norm(family)
