@@ -51,7 +51,7 @@ if (fs.existsSync(csc)) {
   const to = path.join(root, 'dist-cau-noi'), zip = path.join(to, 'tien-ich.zip'), net = path.dirname(csc), src = path.join(ext, 'cau-noi')
   fs.rmSync(to, { recursive: true, force: true }); fs.mkdirSync(to, { recursive: true })
   execFileSync('powershell', ['-NoProfile', '-Command', 'Add-Type -A System.IO.Compression.FileSystem; [IO.Compression.ZipFile]::CreateFromDirectory($env:TU, $env:DEN)'], { env: { ...process.env, TU: out, DEN: zip }, stdio: 'inherit' })
-  execFileSync(csc, ['/nologo', '/codepage:65001', '/target:winexe', '/optimize+', '/out:' + path.join(to, 'Cai-BKE-vao-Chrome.exe'), '/win32icon:' + path.join(src, 'bke.ico'), '/win32manifest:' + path.join(src, 'app.manifest'), '/resource:' + zip + ',tien-ich.zip', '/resource:' + path.join(src, 'buoc-2.png') + ',buoc-2.png',
+  execFileSync(csc, ['/nologo', '/codepage:65001', '/target:winexe', '/optimize+', '/out:' + path.join(to, 'Cai-BKE-vao-Chrome.exe'), '/win32icon:' + path.join(src, 'bke.ico'), '/win32manifest:' + path.join(src, 'app.manifest'), '/resource:' + zip + ',tien-ich.zip', ...['buoc-2', 'buoc-3a', 'buoc-3b'].map(x => `/resource:${path.join(src, x)}.png,${x}.png`),
     ...['System.Web.Extensions', 'System.Windows.Forms', 'System.Drawing', 'System.IO.Compression', 'System.IO.Compression.FileSystem'].map(x => '/r:' + path.join(net, x + '.dll')), path.join(src, 'CauNoi.cs')], { stdio: 'inherit' })
   fs.rmSync(zip)
 }

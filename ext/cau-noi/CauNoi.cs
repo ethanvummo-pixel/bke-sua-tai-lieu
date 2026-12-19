@@ -340,6 +340,13 @@ class CuaSo : Form
         return b;
     }
     void Buoc(string so, string t) { Chu(so, dam, 28, 30, xanh); y = Chu(t, to, 58, 520, Color.Black).Bottom + P(8); }
+    void Hinh(string ten, int rong, int cao)
+    {
+        using (Stream s = Assembly.GetExecutingAssembly().GetManifestResourceStream(ten))
+            Controls.Add(new PictureBox { Image = new Bitmap(s), SizeMode = PictureBoxSizeMode.Zoom, BorderStyle = ten == "buoc-2.png" ? BorderStyle.FixedSingle : BorderStyle.None, Left = P(58), Top = y, Size = new Size(P(rong), P(cao)) });
+        y += P(cao + 14);
+    }
+
     public CuaSo()
     {
         using (Graphics g = CreateGraphics()) k = g.DpiX / 96f;
@@ -365,22 +372,23 @@ class CuaSo : Form
         });
         y += P(10); bao = Chu("", new Font("Segoe UI", 10.5f), 270, 330, xanh); y += P(44);
         Buoc("2", "Nhìn lên góc trên bên phải màn hình, bật \"Chế độ dành cho nhà phát triển\" (Developer mode) như hình:");
-        using (Stream s = Assembly.GetExecutingAssembly().GetManifestResourceStream("buoc-2.png"))
-        {
-            var hinh = new PictureBox { Image = new Bitmap(s), SizeMode = PictureBoxSizeMode.Zoom, BorderStyle = BorderStyle.FixedSingle, Left = P(58), Top = y, Size = new Size(P(318), P(56)) };
-            Controls.Add(hinh);
-            y = hinh.Bottom + P(18);
-        }
-        Buoc("3", "Bấm \"Tải tiện ích đã giải nén\" (Load unpacked). Nhấn Ctrl + V vào ô Thư mục, rồi bấm Chọn thư mục. Đường dẫn đã chép sẵn; dán không được thì bấm nút này:");
+        Hinh("buoc-2.png", 318, 56);
+        Buoc("3", "Bấm \"Tải tiện ích đã giải nén\" (Load unpacked) ở góc trên bên trái:");
+        Hinh("buoc-3a.png", 454, 48);
+        y = Chu("Trong hộp hiện ra, nhấn Ctrl + V vào ô Thư mục (Folder), rồi bấm Chọn thư mục (Select Folder):", to, 58, 520, Color.Black).Bottom + P(8);
+        Hinh("buoc-3b.png", 454, 48);
+        y += P(4);
         Button c = null;
-        c = Nut("Chép lại đường dẫn", 58, 200, false, (s, e) => { CauNoi.Chep(CauNoi.TienIch); c.Text = "Đã chép"; });
-        y += P(62);
+        c = Nut("Chép lại đường dẫn", 28, 190, false, (s, e) => { CauNoi.Chep(CauNoi.TienIch); c.Text = "Đã chép"; });
         Nut("Xong", 388, 100, false, (s, e) => Close());
         Nut("Gỡ bỏ", 498, 90, false, (s, e) =>
         {
             if (MessageBox.Show(this, "Gỡ BKE Sửa Tài Liệu khỏi trình duyệt trên máy này? Tài liệu của bạn không bị ảnh hưởng.", Text, MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
             try { CauNoi.Go(); Close(); } catch (Exception x) { MessageBox.Show(this, "Chưa gỡ được: " + x.Message + "\nHãy đóng trình duyệt rồi thử lại.", Text); }
         });
-        ClientSize = new Size(P(612), y + P(60));
+        // Màn hình thấp thì cho cuộn, nút không bao giờ nằm ngoài màn hình
+        int cao = y + P(60), toiDa = Screen.PrimaryScreen.WorkingArea.Height - P(48);
+        ClientSize = new Size(P(612) + (cao > toiDa ? SystemInformation.VerticalScrollBarWidth : 0), Math.Min(cao, toiDa));
+        AutoScroll = cao > toiDa;
     }
 }
