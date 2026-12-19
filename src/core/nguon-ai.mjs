@@ -2,7 +2,7 @@
 // Cả hai là chương trình chính thức, chạy nguyên bản, người dùng đăng nhập trong chính chương trình đó.
 // App không đọc, không giữ phiên đăng nhập. Mọi công cụ đều tắt nên AI chỉ nhận chữ và trả chữ.
 import { aiError } from './ai-loi.mjs'
-import { run } from './chay.mjs'
+import { run, install as setup } from './chay.mjs'
 
 export const codeOf = t => (/hit your|usage limit|limit reached|rate.?limit|\b429\b/i.test(t) ? 'het-luot'
   : /not (supported|available|included)[^.]*(plan|account)|upgrade (your|to)/i.test(t) ? 'goi'
@@ -64,5 +64,10 @@ export async function connect(which, signal) {
   await x.login(signal)
   if (!(await x.loggedIn(signal))) throw aiError('dang-nhap', x.ten)
   return true
+}
+// Cài từ nguồn chính thức, chỉ khi người dùng bấm
+export async function install(which, signal) {
+  if (!NGUON[which]) throw new Error('Chưa chọn AI')
+  await setup(which, signal)
 }
 export const PAGES = { claude: 'https://claude.com/product/claude-code', chatgpt: 'https://developers.openai.com/codex/cli' }

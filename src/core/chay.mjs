@@ -19,17 +19,27 @@ export const found = () => ({ claude: !!find('claude'), chatgpt: !!find('chatgpt
 
 export function run(which, args, { input = '', files = {}, wait, signal } = {}) {
   const exe = find(which)
-  if (!exe) return Promise.reject(aiError('chua-cai', TEN[which]))
+  return exe ? start(which, exe, args, { input, files, wait, signal }) : Promise.reject(aiError('chua-cai', TEN[which]))
+}
+// Chạy đúng lệnh cài mà OpenAI và Anthropic công bố; trình cài của họ tự kiểm tra file tải về
+export async function install(which, signal) {
+  const url = which === 'claude' ? 'https://claude.ai/install.ps1' : 'https://chatgpt.com/codex/install.ps1'
+  const exe = process.env.BKE_CAI || path.join(process.env.SystemRoot || 'C:/Windows', 'System32/WindowsPowerShell/v1.0/powershell.exe') // bài thử dùng bản giả
+  if (!find(which)) await start(which, exe, ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', `[Net.ServicePointManager]::SecurityProtocol = 'Tls12'; irm ${url} | iex`], { wait: 1200000, signal, env: { CODEX_NON_INTERACTIVE: '1' } })
+  if (!find(which)) throw aiError('chua-cai-duoc', TEN[which])
+}
+
+function start(which, exe, args, { input = '', files = {}, wait, signal, env = {} }) {
   if (signal?.aborted) return Promise.reject(aiError('dung'))
   // Thư mục tạm riêng để nó không đọc cấu hình của dự án nào
   const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'bke-ai-')), script = exe.endsWith('.mjs')
   for (const [n, t] of Object.entries(files)) fs.writeFileSync(path.join(cwd, n), t)
   args = args.map(a => a.replace('{tep}', cwd.replace(/\\/g, '/')))
   return new Promise((ok, no) => {
-    const p = spawn(script ? process.execPath : exe, script ? [exe, ...args] : args, { cwd, windowsHide: true, env: script ? { ...process.env, ELECTRON_RUN_AS_NODE: '1' } : process.env })
+    const p = spawn(script ? process.execPath : exe, script ? [exe, ...args] : args, { cwd, windowsHide: true, env: { ...process.env, ...env, ...(script && { ELECTRON_RUN_AS_NODE: '1' }) } })
     const out = [], err = []
     let why = null
-    const stop = code => { why ??= code; p.kill() }, onAbort = () => stop('dung'), timer = setTimeout(() => stop('cham'), wait)
+    const stop = code => { why ??= code; if (process.platform === 'win32') spawn('taskkill', ['/PID', String(p.pid), '/T', '/F'], { windowsHide: true }).on('error', () => p.kill()); else p.kill() }, onAbort = () => stop('dung'), timer = setTimeout(() => stop('cham'), wait)
     const end = fn => { clearTimeout(timer); signal?.removeEventListener('abort', onAbort); fs.rm(cwd, { recursive: true, force: true, maxRetries: 3 }, () => {}); fn() }
     signal?.addEventListener('abort', onAbort)
     p.stdout.on('data', c => out.push(c))

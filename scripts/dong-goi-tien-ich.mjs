@@ -45,12 +45,15 @@ write('trang.html', '<!DOCTYPE html><meta charset="utf-8"><script src="trang.js"
 for (const f of ['nen.js', 'trang.js', 'in.js', 'icon16.png', 'icon48.png', 'icon128.png']) fs.copyFileSync(path.join(ext, f), path.join(out, f))
 write('manifest.json', JSON.stringify({ ...JSON.parse(read('ext/manifest.json')), version: pkg.version }, null, 2))
 fs.copyFileSync(path.join(root, 'LICENSE.txt'), path.join(out, 'LICENSE.txt'))
-// Cầu nối với AI: biên dịch bằng công cụ có sẵn trong Windows
+// File cài duy nhất: chứa cả tiện ích và cầu nối với AI, biên dịch bằng công cụ có sẵn trong Windows
 const csc = path.join(process.env.WINDIR || '', 'Microsoft.NET/Framework64/v4.0.30319/csc.exe')
 if (fs.existsSync(csc)) {
-  const to = path.join(root, 'dist-cau-noi')
-  fs.mkdirSync(to, { recursive: true })
-  execFileSync(csc, ['/nologo', '/codepage:65001', '/target:winexe', '/optimize+', '/out:' + path.join(to, 'Cau-noi-AI.exe'), '/r:System.Web.Extensions.dll', '/r:System.Windows.Forms.dll', path.join(ext, 'cau-noi', 'CauNoi.cs')], { stdio: 'inherit' })
+  const to = path.join(root, 'dist-cau-noi'), zip = path.join(to, 'tien-ich.zip'), net = path.dirname(csc), src = path.join(ext, 'cau-noi')
+  fs.rmSync(to, { recursive: true, force: true }); fs.mkdirSync(to, { recursive: true })
+  execFileSync('powershell', ['-NoProfile', '-Command', 'Add-Type -A System.IO.Compression.FileSystem; [IO.Compression.ZipFile]::CreateFromDirectory($env:TU, $env:DEN)'], { env: { ...process.env, TU: out, DEN: zip }, stdio: 'inherit' })
+  execFileSync(csc, ['/nologo', '/codepage:65001', '/target:winexe', '/optimize+', '/out:' + path.join(to, 'Cai-BKE-vao-Chrome.exe'), '/win32icon:' + path.join(src, 'bke.ico'), '/win32manifest:' + path.join(src, 'app.manifest'), '/resource:' + zip + ',tien-ich.zip',
+    ...['System.Web.Extensions', 'System.Windows.Forms', 'System.Drawing', 'System.IO.Compression', 'System.IO.Compression.FileSystem'].map(x => '/r:' + path.join(net, x + '.dll')), path.join(src, 'CauNoi.cs')], { stdio: 'inherit' })
+  fs.rmSync(zip)
 }
 const size = d => fs.readdirSync(d, { withFileTypes: true }).reduce((n, f) => n + (f.isDirectory() ? size(path.join(d, f.name)) : fs.statSync(path.join(d, f.name)).size), 0)
 console.log(`Tiện ích ${pkg.version}: ${out}, ${(size(out) / 1e6).toFixed(1)} MB`)

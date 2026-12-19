@@ -26,3 +26,4 @@ export function run(ai, args, { input = '', files = {}, signal } = {}) {
   if (args[0] === 'auth' || args[0] === 'login') return send({ ai, viec: args[1] === 'status' ? 'trang-thai' : 'dang-nhap' }, signal)
   return send({ ai, viec: 'viet', quy_tac: files['quy-tac.md'] ?? after('--system-prompt'), khuon: files['khuon.json'] ?? after('--json-schema'), chu: input }, signal)
 }
+export const install = (ai, signal) => send({ ai, viec: 'cai' }, signal)

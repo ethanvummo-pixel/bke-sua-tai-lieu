@@ -9,7 +9,7 @@ import { update, startUpdater, checkNow, installNow, takeReopen } from './core/u
 import { bundle } from './core/bundle.mjs'
 import { tidy } from './core/vietnamese.mjs'
 import { assist, assistPdf } from './core/ai.mjs'
-import { connect, NGUON, PAGES } from './core/nguon-ai.mjs'
+import { connect, install, NGUON, PAGES } from './core/nguon-ai.mjs'
 import { found } from './core/chay.mjs'
 import { AiError, aiError } from './core/ai-loi.mjs'
 import { kindOf, decodeHtml, encodeHtml, safeWrite, keepOriginal, hasOriginal, originalPath, stamp } from './core/files.mjs'
@@ -238,6 +238,7 @@ handle('ai:connect', (st, which) => job(st, async signal => {
   await fs.writeFile(aiFile(), JSON.stringify({ agreed: which }))
   return { ok: true }
 }))
+handle('ai:install', (st, which) => job(st, async signal => { await install(which, signal); return { ok: true } }))
 handle('ai:forget', () => fs.rm(aiFile(), { force: true }))
 handle('ai:stop', st => { st.job?.abort() })
 handle('ai:scope', (st, id) => st.html?.scope(id))

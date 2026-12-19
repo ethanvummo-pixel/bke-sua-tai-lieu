@@ -167,3 +167,4 @@ body.phone #pdf::-webkit-scrollbar-thumb{background:#8a9a97;border-radius:3px}
 #aiFoot button{height:32px!important;font-size:14px}
 #aiBody [hidden]{display:none!important}
 .mark.fresh{background:rgba(64,180,90,.25);outline-color:#4a9e42}
+#aiBody .cap{color:var(--soft);font-size:14px}

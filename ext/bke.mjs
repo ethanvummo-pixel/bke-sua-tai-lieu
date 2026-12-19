@@ -5,7 +5,7 @@ import { bundle } from '../src/core/bundle.mjs'
 import { tidy } from '../src/core/vietnamese.mjs'
 import { setFaces } from '../src/core/fonts.mjs'
 import { assist, assistPdf } from '../src/core/ai.mjs'
-import { connect, NGUON, PAGES } from '../src/core/nguon-ai.mjs'
+import { connect, install, NGUON, PAGES } from '../src/core/nguon-ai.mjs'
 import { AiError, aiError } from '../src/core/ai-loi.mjs'
 import { found } from './chay.mjs'
 import { store } from './thay-the.mjs'
@@ -323,6 +323,7 @@ const ai = {
     localStorage.setItem('tro-ly-ai', which)
     return { ok: true }
   }),
+  aiInstall: which => job(async signal => { await install(which, signal); return { ok: true } }),
   aiForget: () => localStorage.removeItem('tro-ly-ai'),
   aiStop: () => { st.job?.abort() },
   aiScope: id => st.html?.scope(id),

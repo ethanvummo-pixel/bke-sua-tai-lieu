@@ -868,7 +868,7 @@ function drawAi() {
   $('aiFoot').hidden = !ai.agreed || ai.busy
   $('aiUsing').textContent = ai.agreed ? 'Đang dùng ' + AI_NAME[ai.agreed] : ''
   $('aiRecheck').hidden = !ai.lack
-  for (const b of document.querySelectorAll('[data-noi]')) { const k = b.dataset.noi, has = !ai.found || ai.found[k]; b.disabled = !ai.found; b.hidden = !!ai.lack; b.classList.toggle('main', !!has); b.textContent = has ? 'Dùng ' + AI_NAME[k] : `Tải ${k === 'claude' ? 'Claude Code' : 'Codex'} để dùng ${AI_NAME[k]}` }
+  for (const b of document.querySelectorAll('[data-noi]')) { const k = b.dataset.noi, has = !ai.found || ai.found[k]; b.disabled = !ai.found; b.hidden = !!ai.lack; b.classList.toggle('main', !!has); b.textContent = has ? 'Dùng ' + AI_NAME[k] : `Cài và dùng ${AI_NAME[k]}` }
   $('aiWider').hidden = isPdf()
   $('aiStepNote').textContent = isPdf() ? 'Chỉ có với file HTML, vì trang PDF không tự đẩy phần dưới xuống' : 'Bổ sung vào cả danh sách chứa chỗ đang chọn'
   const s = ai.scope
@@ -930,8 +930,12 @@ async function aiRun(text, p) {
 }
 for (const b of document.querySelectorAll('[data-noi]')) b.onclick = async () => {
   const k = b.dataset.noi
-  if (!ai.found[k]) { $('aiStartNote').textContent = `Cài xong ${k === 'claude' ? 'Claude Code' : 'Codex'} thì quay lại đây, app sẽ tự nhận ra.`; return ask(bke.openAiPage(k)) }
   $('aiStartNote').textContent = ''
+  if (!ai.found[k]) {
+    const [tool, from] = k === 'claude' ? ['Claude Code', 'Anthropic'] : ['Codex', 'OpenAI']
+    if (!(await aiRun(`Đang tải và cài ${tool} từ ${from}. Chỉ làm một lần, có thể mất vài phút.`, () => bke.aiInstall(k)))) { $('aiStartNote').replaceChildren(`Nếu vẫn chưa được, `, el('button', { textContent: `mở trang tải ${tool}`, onclick: () => ask(bke.openAiPage(k)) })); return }
+    ai.found[k] = true
+  }
   if (!(await aiRun(`Đang kết nối. Nếu trình duyệt mở trang đăng nhập ${AI_NAME[k]}, hãy đăng nhập ở đó.`, () => bke.aiConnect(k)))) return
   ai.agreed = k; drawAi(); aiScope()
 }
