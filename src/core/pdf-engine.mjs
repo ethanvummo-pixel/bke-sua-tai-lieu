@@ -1,8 +1,8 @@
 // Bộ sửa PDF. Sửa thẳng trên trang: xóa thật chữ cũ, ghi chữ mới, phần còn lại giữ nguyên.
 import fs from 'node:fs'
 import * as mupdf from 'mupdf'
-import { faceForPdf, pickFace, cleanName } from './fonts.mjs'
-import { oldKind, recode } from './vietnamese.mjs'
+import { faceForPdf, pickFace, cleanName, pdfFamily } from './fonts.mjs'
+import { oldKind, recode, tidy, isSyllable } from './vietnamese.mjs'
 import { findDo, mul, inv, num, unitBox } from './pdf-content.mjs'
 
 const RGB = mupdf.ColorSpace.DeviceRGB
@@ -491,7 +491,43 @@ export class PdfDoc {
     const old = texts.map((t, n) => [t, n]).filter(([t]) => t.old)
     if (old.length) push('cu', old[0][1], { text: recode(old[0][0].text, old[0][0].old, old[0][0].font), count: old.length, fix: true })
     texts.forEach((t, n) => { if (/\ufffd/.test(t.text)) push('mat', n, { text: t.text }) })
+    const sick = texts.map((t, n) => ({ n, ...this.#uneven(t) })).filter(x => x.type)
+    for (const type of ['tachdau', 'tachchu', 'gian', 'lech']) {
+      const l = sick.filter(x => x.type === type)
+      if (l.length) push(type, l[0].n, { text: texts[l[0].n].text, after: l[0].after, count: l.length, fix: true })
+    }
     return out
+  }
+
+  // Một đoạn có chữ bị tách, giãn rộng, hoặc trộn nhiều cỡ và font trong cùng một từ
+  #uneven(t) {
+    if (t.old) return {}
+    const L = c => /\p{L}/u.test(c.c), gaps = []
+    let mixed = 0
+    for (const l of t.lines) {
+      const c = l.chars.filter(x => !/\s/.test(x.c))
+      c.forEach((a, k) => {
+        const b = c[k + 1]
+        if (!b || !L(a) || !L(b)) return
+        gaps.push((b.x - a.r) / a.size)
+        if (l.chars[l.chars.indexOf(a) + 1] === b && (pdfFamily(a.name) !== pdfFamily(b.name) || Math.abs(a.size / b.size - 1) > 0.05)) mixed++
+      })
+    }
+    // Chữ giãn rộng: thư viện tự chèn dấu cách vào giữa chữ, nên phải dựng lại từ theo khoảng hở thật
+    const upper = t.text === t.text.toUpperCase(), mid = [...gaps].sort((a, b) => a - b)[gaps.length >> 1]
+    if (gaps.length >= 6 && mid > (upper ? 0.4 : 0.11)) {
+      const words = t.lines.map(l => {
+        let s = ''
+        const c = l.chars.filter(x => !/\s/.test(x.c))
+        c.forEach((a, k) => { const b = c[k + 1]; s += a.c; if (b && (b.x - a.r) / a.size > mid + 0.14) s += ' ' })
+        return s
+      }).join(' '), list = words.split(/\s+/), real = list.filter(w => isSyllable(w.replace(/[^\p{L}]/gu, ''))).length
+      // Các ký hiệu đứng riêng như "A B C D" cũng cách đều, nên phải ghép ra được từ thật
+      if (list.length < t.text.split(/\s+/).length * 0.8 || mid < 0.2) if (real >= list.length * 0.5) return { type: 'gian', after: tidy(words).text }
+    }
+    const r = tidy(t.text)
+    if (r.kinds.length) return { type: r.kinds[0], after: r.text }
+    return mixed ? { type: 'lech' } : {}
   }
 
   // Font không nằm trong file: máy khác mở ra sẽ thấy font khác
@@ -553,6 +589,18 @@ export class PdfDoc {
         if (t.old) { const serif = /time|book|garamond|schoolbook|century/i.test(t.font); this.editText(i, k, { text: recode(t.text, t.old, t.font), style: { family: serif ? 'Times New Roman' : 'Arial', bold: t.style.bold, italic: t.style.italic } }) }
       }
       return { steps: this.depth - start, rev: this.rev }
+    }
+    if (/^(tachdau|tachchu|gian|lech)$/.test(type)) {
+      const lost = new Set()
+      for (let k = 0; k < this.items(i).texts.length; k++) {
+        const t = this.items(i).texts[k], u = this.#uneven(t)
+        if (u.type !== type) continue
+        // Cả đoạn dùng một cỡ và một font đủ dấu tiếng Việt
+        const face = faceForPdf(t.font), style = { size: t.style.size, bold: t.style.bold, italic: t.style.italic, family: face?.viet ? face.family : 'Segoe UI' }
+        if (!face) lost.add(cleanName(t.font))
+        this.editText(i, k, { text: u.after || t.text, style })
+      }
+      return { steps: this.depth - start, rev: this.rev, missing: [...lost] }
     }
     const t = this.items(i).texts[n], to = this.#emptySpot(i, t)
     if (!to) return { steps: 0, rev: this.rev }

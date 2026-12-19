@@ -86,6 +86,9 @@ export const pickFace = memo((family, bold, italic) => {
   return set.sort((a, b) => (a.italic !== italic) - (b.italic !== italic) || Math.abs(a.weight - want) - Math.abs(b.weight - want))[0]
 })
 
+// Tên họ font trong PDF, bỏ phần đậm nghiêng
+export const pdfFamily = memo(n => norm(cleanName(n || '').replace(/PSMT|PS|MT$/g, '')).replace(/(semi|demi|extra|ultra)?(bold|black|heavy|regular|medium|light|thin|roman|book)?(italic|oblique)?$/, ''))
+
 // Tìm font trên máy ứng với tên font ghi trong PDF
 export const faceForPdf = memo(pdfName => {
   const raw = cleanName(pdfName || ''), n = norm(raw)

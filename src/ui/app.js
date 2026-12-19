@@ -629,6 +629,8 @@ const NAMES = {
   hinh: ['Chữ đè lên hình', 'Dời chữ ra khỏi hình'], chu: ['Chữ đè lên chữ khác', 'Dời ra chỗ trống'], dong: ['Các dòng chữ đè lên nhau', 'Giãn khoảng cách dòng'],
   khung: ['Chữ tràn ra ngoài khung', 'Cho chữ nằm gọn trong khung'], cat: ['Chữ bị khung cắt mất', 'Nới khung cho đủ chữ'], trang: ['Chữ tràn ra ngoài trang', 'Cho chữ nằm gọn trong trang'],
   ngoai: ['Chữ nằm ngoài mép giấy', 'Đưa chữ vào trong trang'], hinhmat: ['Hình không hiện được'], mahoa: ['Chữ tiếng Việt bị hỏng mã', 'Khôi phục dấu tiếng Việt'], mat: ['Chữ đã mất dấu'],
+  tachdau: ['Dấu tiếng Việt bị tách khỏi chữ', 'Ghép dấu lại'], tachchu: ['Chữ cái trong từ bị tách rời', 'Ghép lại thành từ'], gian: ['Chữ cách xa nhau', 'Đưa về khoảng cách thường'],
+  dinh: ['Chữ dính sát vào nhau', 'Đưa về khoảng cách thường'], lech: ['Chữ to nhỏ không đều', 'Làm đều cỡ và font chữ'],
   cu: ['Font tiếng Việt kiểu cũ', 'Chuyển sang font hiện nay'], thieudau: ['Font thiếu dấu tiếng Việt', 'Đổi sang font đủ dấu'], khongfont: ['Máy không có font này', 'Đổi sang font có sẵn'],
   mo: ['Chữ gần như trùng màu nền', 'Đổi màu chữ cho dễ đọc'], mang: ['Cần có mạng mới hiện đúng', 'Gom mọi thứ vào trong file'], bangma: ['Dễ lỗi dấu khi mở bằng Chrome', 'Khai báo chữ tiếng Việt'], roi: ['Font không nằm trong file PDF'],
 }
@@ -641,6 +643,7 @@ function explain(i) {
     case 'cu': return n + (i.name ? `Đang dùng font "${i.name}". ` : '') + 'Máy không có font này sẽ thấy chữ lạ.'
     case 'thieudau': return n + `Font "${i.name}" không đủ chữ có dấu, nên nét chữ bị lẫn lộn.`
     case 'khongfont': return n + `Trang cần font "${i.name}" nhưng máy này không có, nên đang hiện bằng font khác.`
+    case 'lech': return n + 'Trong cùng một câu có chữ khác cỡ hoặc khác font.'
     case 'mahoa': return n + 'Chữ bị đọc sai bảng mã.'
     case 'mang': return `Trang lấy ${i.count} thứ từ Internet như font, trang trí hoặc hình. Mất mạng là lệch bố cục.`
     case 'bangma': return 'File chưa ghi rõ dùng chữ tiếng Việt (UTF-8).'
@@ -727,7 +730,7 @@ function drawIssues() {
     const [name, act] = NAMES[i.type], more = explain(i)
     const btn = (label, fn, cls = '') => el('button', { textContent: label, className: cls, onclick: e => { e.stopPropagation(); fn(e.target) } })
     const c = el('div', { className: 'issue', tabIndex: 0 }, el('h3', { textContent: name + (i.page !== undefined ? ` (trang ${i.page + 1})` : '') }),
-      more && el('p', { textContent: more }), i.text && el('p', { className: 'quote', textContent: `"${i.text.length > 70 ? i.text.slice(0, 67) + '...' : i.text}"` }),
+      more && el('p', { textContent: more }), i.after && i.after !== i.text && el('p', { className: 'quote', textContent: `Sẽ thành: "${i.after}"` }), i.text && el('p', { className: 'quote', textContent: `"${i.text.length > 70 ? i.text.slice(0, 67) + '...' : i.text}"` }),
       el('div', { className: 'acts' }, i.fix && btn(act, b => fix(i, b), 'main'), btn('Bỏ qua', () => { check.skip.add(i.key); showCount(); drawIssues() })))
     c.dataset.key = i.key
     c.onclick = () => goIssue(i, c)

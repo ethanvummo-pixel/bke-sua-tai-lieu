@@ -382,6 +382,61 @@ function startAgent() {
     return out
   }
 
+  // ---- Khoảng cách và cỡ chữ không đều ----
+  function uneven(T, fixable) {
+    const gian = [], dinh = [], lech = [], put = (l, x, id, style) => { const had = l.find(i => i.el === x.el); if (had) had.items.push({ id, style }); else l.push({ el: x.el, text: x.text, items: [{ id, style }] }) }
+    const letters = s => (s.match(/\p{L}/gu) || []).length
+    const outer = (el, test) => { let t = el; for (let p = el.parentElement; p && !isPage(p) && test(getComputedStyle(p)) && idOf(p); p = p.parentElement) t = p; return t }
+    for (const x of T) {
+      if (!fixable(x) || letters(x.text) < 4) continue
+      const size = parseFloat(x.cs.fontSize), ls = parseFloat(x.cs.letterSpacing) / size || 0, ws = parseFloat(x.cs.wordSpacing) / size || 0
+      const upper = x.cs.textTransform === 'uppercase' || x.text === x.text.toUpperCase()
+      // Chữ hoa giãn rộng thường là cố ý trang trí
+      if (ls > (upper ? 0.45 : 0.11) || ws > 0.6) { const t = outer(x.el, c => c.letterSpacing === x.cs.letterSpacing && c.wordSpacing === x.cs.wordSpacing); put(gian, x, idOf(t), { 'letter-spacing': 'normal', 'word-spacing': 'normal' }); continue }
+      if (ls < -0.07) { put(dinh, x, idOf(outer(x.el, c => c.letterSpacing === x.cs.letterSpacing)), { 'letter-spacing': 'normal' }); continue }
+      // Căn đều hai bên trong khung hẹp làm từ cách xa nhau
+      if (/^justify/.test(x.cs.textAlign) && x.rects.length > 1) {
+        let wide = 0, seen = 0
+        for (const n of x.el.childNodes) if (n.nodeType === 3) for (const m of n.data.matchAll(/(?<=\S)[ \n]+(?=\S)/g)) {
+          if (++seen > 400) break
+          const r = document.createRange(); r.setStart(n, m.index); r.setEnd(n, m.index + m[0].length)
+          const w = r.getClientRects(); if (w.length === 1 && w[0].width > size * 0.95) wide++
+        }
+        if (wide >= 2) put(gian, x, idOf(outer(x.el, c => c.textAlign === x.cs.textAlign)), { 'text-align': 'left' })
+      }
+    }
+    // Một từ, một câu bị chia thành nhiều mẩu khác cỡ, khác font
+    const blocks = new Map()
+    for (const x of T) {
+      if (x.el.closest('svg,code,pre')) continue
+      let b = x.el
+      while (!isPage(b) && /^inline$/.test(getComputedStyle(b).display)) b = b.parentElement
+      if (!isPage(b)) blocks.set(b, (blocks.get(b) || []).concat(x))
+    }
+    const SMALL = 'sup,sub,small,code,kbd,a,button', sizeOf = e => parseFloat(getComputedStyle(e).fontSize), famOf = e => families(getComputedStyle(e))[0]
+    for (const [b, list] of blocks) {
+      if (list.length < 2) continue
+      const parts = [], w = document.createTreeWalker(b, NodeFilter.SHOW_TEXT), own = new Set(list.map(x => x.el))
+      for (let n; (n = w.nextNode());) if (own.has(n.parentElement) && n.data) parts.push({ el: n.parentElement, s: n.data })
+      // Cỡ và font chiếm nhiều chữ nhất trong đoạn là chuẩn
+      const main = f => { const m = new Map(); for (const p of parts) m.set(f(p.el), (m.get(f(p.el)) || 0) + letters(p.s)); return [...m].sort((p, q) => q[1] - p[1])[0][0] }
+      const size = main(sizeOf), fam = main(famOf), off = new Set()
+      const differs = e => Math.abs(sizeOf(e) / size - 1) > 0.04 || famOf(e) !== fam
+      parts.forEach((p, k) => {
+        const q = parts[k + 1]
+        if (!q || !/\p{L}$/u.test(p.s) || !/^\p{L}/u.test(q.s) || p.el.closest(SMALL) || q.el.closest(SMALL)) return
+        const word = /\p{L}+$/u.exec(p.s)[0] + /^\p{L}+/u.exec(q.s)[0]
+        if (VIET.test(word) || word.length > 2) for (const e of [p.el, q.el]) if (differs(e)) off.add(e)
+      })
+      // Nhiều mẩu trong cùng câu lệch nhẹ mỗi mẩu một cỡ: do máy tạo chứ không phải nhấn mạnh
+      const near = parts.filter(p => p.s.trim() && p.el !== b && !p.el.closest(SMALL) && differs(p.el) && sizeOf(p.el) / size > 0.7 && sizeOf(p.el) / size < 1.4)
+      if (near.length >= 2 && new Set(near.map(p => sizeOf(p.el) + famOf(p.el))).size >= 2) near.forEach(p => off.add(p.el))
+      const items = [...off].filter(e => e !== b && idOf(e)).map(e => ({ id: idOf(e), style: { 'font-size': size === sizeOf(b) ? 'inherit' : size + 'px', 'font-family': fam === famOf(b) ? 'inherit' : `"${fam}"` } }))
+      if (items.length) lech.push({ el: b, text: b.textContent, items })
+    }
+    return { gian, dinh, lech }
+  }
+
   // ---- Font ----
   const GENERIC = /^(serif|sans-serif|monospace|cursive|fantasy|system-ui|ui-.*|math|emoji|-apple-system|blinkmacsystemfont|inherit|initial)$/i
   const pen = document.createElement('canvas').getContext('2d')
@@ -425,6 +480,14 @@ function startAgent() {
     if (bad.length) add('mahoa', bad[0].el, { name: 'utf8', count: bad.length, text: brief(bad[0].text), fix: 'chu', items: bad.map(x => ({ id: idOf(x.el), how: 'utf8' })) })
     const lost = T.filter(x => /\ufffd/.test(x.text))
     if (lost.length) add('mat', lost[0].el, { text: brief(lost[0].text), count: lost.length, fix: false })
+
+    // Chữ tiếng Việt bị tách: dấu rời khỏi chữ, hoặc có dấu cách chen giữa từ
+    const fixed = await call('html:tidy', T.map(x => x.text))
+    for (const kind of ['tachdau', 'tachchu']) {
+      const hit = T.map((x, k) => [x, fixed[k]]).filter(([x, r]) => r?.kinds.includes(kind) && (kind === 'tachdau' || !r.kinds.includes('tachdau')))
+      if (hit.length) add(kind, hit[0][0].el, { name: 'viet', count: hit.length, text: brief(hit[0][0].text), after: brief(hit[0][1].text), fix: hit.some(([x]) => fixable(x)) && 'chu', items: hit.filter(([x]) => fixable(x)).map(([x]) => ({ id: idOf(x.el), how: 'viet' })) })
+    }
+    for (const [type, l] of Object.entries(uneven(T, fixable))) if (l.length) add(type, l[0].el, { name: 'deu', count: l.length, text: brief(l[0].text), fix: 'kieu', items: l.flatMap(i => i.items) })
 
     const groups = new Map()
     for (const x of T) {

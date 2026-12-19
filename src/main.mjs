@@ -7,6 +7,7 @@ import { PdfDoc } from './core/pdf-engine.mjs'
 import { vietFamilies } from './core/fonts.mjs'
 import { update, startUpdater, checkNow, installNow, takeReopen } from './core/updater.mjs'
 import { bundle } from './core/bundle.mjs'
+import { tidy } from './core/vietnamese.mjs'
 import { kindOf, decodeHtml, encodeHtml, safeWrite, keepOriginal, hasOriginal, originalPath, stamp } from './core/files.mjs'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
@@ -191,6 +192,7 @@ ipcMain.on('agent:event', (e, ev) => {
   st.win.webContents.send('agent:event', ev)
 })
 handle('html:op', (st, op) => { const r = st.html.run(op); if (op.op === 'inner') st.editing = false; refresh(st); return r })
+handle('html:tidy', (_st, list) => list.map(s => { const r = tidy(s); return r.kinds.length ? r : null }))
 handle('html:facts', st => ({ charset: st.html.needsCharset, web: st.html.external().filter(x => x.kind !== 'hint').map(x => x.url || 'trong phần trang trí') }))
 handle('html:bundle', async st => {
   await commit(st)
