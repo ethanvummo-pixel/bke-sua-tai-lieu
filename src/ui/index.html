@@ -118,8 +118,8 @@
         <button data-ai="de"><b>Viết dễ hiểu hơn</b><span>Bỏ từ chuyên môn</span></button>
       </div>
       <label for="aiNote">Yêu cầu khác</label>
-      <textarea id="aiNote" rows="3" maxlength="2000" placeholder="Ví dụ: thêm một câu mở đầu thân thiện"></textarea>
-      <button id="aiSend">Viết theo yêu cầu này</button>
+      <textarea id="aiNote" rows="3" maxlength="2000" placeholder="Ví dụ: thêm một câu mở đầu thân thiện. Nhấn Enter để gửi"></textarea>
+      <button id="aiSend" class="main">Gửi</button>
     </section>
     <section id="aiBusy"><svg class="turn" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.6-5.9M20 3v4.5h-4.5"/></svg><p id="aiBusyText"></p><button id="aiStop">Dừng</button></section>
     <section id="aiDone">
@@ -127,7 +127,7 @@
       <p>Chỗ mới được tô xanh trên trang. AI có thể viết sai, hãy đọc lại trước khi giữ.</p>
       <div class="acts"><button id="aiKeep" class="main">Giữ lại</button><button id="aiBack">Trả lại như cũ</button></div>
       <label for="aiMore">Chưa ưng? Nhắn thêm cho AI</label>
-      <textarea id="aiMore" rows="2" maxlength="2000" placeholder="Ví dụ: ngắn hơn một chút"></textarea>
+      <textarea id="aiMore" rows="2" maxlength="2000" placeholder="Ví dụ: ngắn hơn một chút. Nhấn Enter để viết lại"></textarea>
       <button id="aiAgain">Viết lại</button>
     </section>
   </div>

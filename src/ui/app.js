@@ -972,6 +972,13 @@ $('aiSend').onclick = async () => {
   if (!want) return $('aiNote').focus()
   if (await aiAsk({ task: 'khac', want })) $('aiNote').value = ''
 }
+// Enter là gửi luôn, Shift + Enter để xuống dòng
+for (const [box, button] of [['aiNote', 'aiSend'], ['aiMore', 'aiAgain']]) $(box).onkeydown = e => {
+  if (e.key !== 'Enter' || e.shiftKey || e.isComposing) return
+  e.preventDefault()
+  if (e.repeat) return
+  if ($(button).disabled) toast('Hãy bấm vào đoạn chữ muốn sửa trên trang trước.'); else $(button).click()
+}
 // Giữ kết quả: bỏ tô màu, chọn lại chỗ vừa làm. Người dùng sửa tiếp trên trang cũng tính là giữ
 function closeResult(pick) {
   const old = ai.result
