@@ -9,7 +9,7 @@ if (process.isMainFrame) {
     checkUpdate: call('update:check'), installUpdate: call('update:install'),
     onUpdate: fn => ipcRenderer.on('update', (_e, s) => fn(s)),
     pdfCheck: call('pdf:check'), bundle: call('html:bundle'),
-    aiState: call('ai:state'), aiConnect: call('ai:connect'), aiInstall: call('ai:install'), aiForget: call('ai:forget'), aiStop: call('ai:stop'), aiScope: call('ai:scope'), aiWrite: call('ai:write'), aiBack: call('ai:back'), openAiPage: call('openAiPage'),
+    aiState: call('ai:state'), aiConnect: call('ai:connect'), aiInstall: call('ai:install'), aiForget: call('ai:forget'), aiStop: call('ai:stop'), aiScope: call('ai:scope'), aiWrite: call('ai:write'), aiAudit: call('ai:audit'), aiBack: call('ai:back'), openAiPage: call('openAiPage'),
     pathOf: f => webUtils.getPathForFile(f),
     onState: fn => ipcRenderer.on('state', (_e, s) => fn(s)),
     onOpenFile: fn => ipcRenderer.on('openFile', (_e, f) => fn(f)), onLeave: fn => ipcRenderer.on('leave', () => fn()),
@@ -92,7 +92,7 @@ function startAgent() {
   let painted = 0
   function paintMarks() {
     let n = 0
-    if (mode === 'edit') for (const m of [...marks, ...news, ...picks]) {
+    if (mode === 'edit') for (const m of [...marks, ...news, ...picks, ...audits]) {
       if (n >= 400) break
       const el = m.el.isConnected ? m.el : m.id && byId(m.id)
       if (!el) continue
@@ -111,7 +111,7 @@ function startAgent() {
   }
   let drawn = false
   const draw = () => {
-    if (marks.length || news.length || picks.length || painted) { if (!host.isConnected) document.documentElement?.append(host); paintMarks() }
+    if (marks.length || news.length || picks.length || audits.length || painted) { if (!host.isConnected) document.documentElement?.append(host); paintMarks() }
     if (mode === 'edit' && (sel || hover || drawn)) {
       if (!host.isConnected) document.documentElement?.append(host)
       put(hoverBox, hover !== sel?.el ? hover : null, 1)
@@ -408,7 +408,7 @@ function startAgent() {
   const join = l => l.reduce((a, b) => [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[2], b[2]), Math.max(a[3], b[3])])
   const VIET = /[ăâđêôơưĂÂĐÊÔƠƯ\u1ea0-\u1ef9]/
   const brief = s => { s = s.replace(/\s+/g, ' ').trim(); return s.length > 60 ? s.slice(0, 57) + '...' : s }
-  let found = new Map(), marks = [], news = [], picks = []
+  let found = new Map(), marks = [], news = [], picks = [], audits = []
   // ---- Chọn nhiều đoạn cho Trợ lý AI: kéo chuột để bôi, Ctrl hoặc nút Chọn nhiều phần để thêm bớt ----
   const picking = { on: false, multi: false }
   let areaEnd = null // kết thúc lần bôi chọn đang làm
@@ -493,6 +493,18 @@ function startAgent() {
   // Tô vàng mọi chỗ có lỗi khi bảng Khám lỗi đang mở
   function setMarks(on, skip = []) {
     marks = !on ? [] : [...found.values()].filter(i => !skip.includes(i.key)).flatMap(i => i.els.map(el => ({ el, id: idOf(el) })))
+  }
+  // Tô vàng các điểm AI Soi nội dung và nhảy tới một khối khi người dùng bấm thẻ
+  function showAudit(ids, go) {
+    audits = (ids || []).map(id => [String(id), byId(String(id))]).filter(x => x[1]).map(([id, el]) => ({ el, id }))
+    if (go !== undefined && go !== null) {
+      const el = byId(String(go))
+      if (el) {
+        el.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' })
+        const t = target(el)
+        select(el, t.el === el ? t.kind : 'box')
+      }
+    }
   }
 
   // Mọi phần tử có chữ đang hiện, kèm khung của từng dòng
@@ -780,6 +792,7 @@ function startAgent() {
     aiPick: async m => { picking.on = m.on; picking.multi = m.multi; if (m.clear || !m.on) setPicks([]) },
     aiAll: async () => { await commit(); select(null); setPicks(idOf(document.body) ? [pickOf(document.body)] : passages(), true) },
     news: async m => { await commit(); showNews(m.ids, m.pick) },
+    audit: async m => { await commit(); showAudit(m.ids, m.go) },
     charset: async () => { await commit(); await op({ op: 'charset' }) },
     patch: m => { if (m.patch && !patchPage(m.patch)) setTimeout(() => reload(), 0) },
     commit,

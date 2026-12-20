@@ -1014,7 +1014,8 @@ function markPage(i) {
   d.querySelectorAll('.mark').forEach(x => x.remove())
   if (pdf.grid) return
   const on = (list, cls) => (list || []).filter(x => x.page === i).map(x => [x.box, cls])
-  for (const [b, cls] of [...(check.open ? openIssues().filter(x => x.page === i).flatMap(x => x.boxes || []).map(b => [b, '']) : []), ...on(ai.result?.marks, ' fresh'), ...on(ai.picks, ' pick')]) {
+  const auditBoxes = ai.open && ai.mode === 'soi' && ai.audit?.marks ? ai.audit.marks.filter(x => !ai.auditSkip.has(x.key) && x.page === i).map(x => [x.box, '']) : []
+  for (const [b, cls] of [...(check.open ? openIssues().filter(x => x.page === i).flatMap(x => x.boxes || []).map(b => [b, '']) : []), ...auditBoxes, ...on(ai.result?.marks, ' fresh'), ...on(ai.picks, ' pick')]) {
     const m = el('div', { className: 'mark' + cls })
     m.style.cssText = `left:${b[0] * k - 3}px;top:${b[1] * k - 2}px;width:${(b[2] - b[0]) * k + 6}px;height:${(b[3] - b[1]) * k + 4}px`
     d.append(m)
@@ -1173,8 +1174,9 @@ async function fix(i, button) {
 }
 
 // ---- Trợ lý AI ----
-const ai = { open: false, agreed: null, found: null, lack: '', busy: false, result: null, scope: null, n: 0, picks: [], multi: false }
+const ai = { open: false, agreed: null, found: null, lack: '', busy: false, result: null, scope: null, n: 0, picks: [], multi: false, mode: 'sua', audit: null, auditSkip: new Set() }
 const AI_NAME = { chatgpt: 'ChatGPT', claude: 'Claude' }
+const AUDIT_LABEL = { so_sai: 'Sơ sài', nhay_buoc: 'Nhảy bước', mau_thuan: 'Mâu thuẫn', mo_ho: 'Mơ hồ' }
 function drawAi() {
   const part = ai.busy ? 'aiBusy' : !ai.agreed ? 'aiStart' : ai.result ? 'aiDone' : 'aiWork'
   for (const p of ['aiStart', 'aiWork', 'aiBusy', 'aiDone']) $(p).hidden = p !== part
@@ -1182,15 +1184,100 @@ function drawAi() {
   $('aiUsing').textContent = ai.agreed ? 'Đang dùng ' + AI_NAME[ai.agreed] : ''
   $('aiRecheck').hidden = !ai.lack
   for (const b of document.querySelectorAll('[data-noi]')) { const k = b.dataset.noi, has = !ai.found || ai.found[k]; b.disabled = !ai.found; b.hidden = !!ai.lack; b.classList.toggle('main', !!has); b.textContent = has ? 'Dùng ' + AI_NAME[k] : `Cài và dùng ${AI_NAME[k]}` }
+  for (const b of document.querySelectorAll('[data-ai-mode]')) { const on = b.dataset.aiMode === ai.mode; b.classList.toggle('on', on); b.setAttribute('aria-selected', on) }
+  $('aiEditBox').hidden = ai.mode !== 'sua'
+  $('aiAuditBox').hidden = ai.mode !== 'soi'
   $('aiWider').hidden = isPdf() || ai.picks.length > 0
   $('aiNone').hidden = !ai.picks.length
   $('aiMulti').classList.toggle('on', ai.multi); $('aiMulti').setAttribute('aria-pressed', ai.multi)
   $('aiStepNote').hidden = !isPdf()
   const s = ai.scope
   $('aiTarget').replaceChildren(s ? (s.count > 1 ? `Đang chọn ${s.count} phần: ` : s.part ? 'Chỉ sửa cụm chữ: ' : s.all ? 'Đang chọn ' : 'Đang sửa: ') : ai.multi ? 'Bấm từng đoạn trên trang để thêm hoặc bớt.' : 'Bấm vào một đoạn trên trang, hoặc kéo chuột qua nhiều đoạn để bôi chọn.', ...(s ? [el('b', { textContent: s.all ? 'cả tài liệu' : `"${s.label}"` })] : []))
-  $('aiWider').disabled = $('aiSend').disabled = !s
+  $('aiWider').disabled = $('aiSend').disabled = $('aiAuditPick').disabled = !s
   for (const b of document.querySelectorAll('[data-ai]')) b.disabled = isPdf() && b.dataset.ai === 'buoc'
 }
+function activeAuditItems() { return (ai.audit?.items || []).filter(x => !ai.auditSkip.has(x.key)) }
+function showAuditMarks(go) {
+  if (!doc) return
+  if (isPdf()) { markAll(); return }
+  const ids = ai.open && ai.mode === 'soi' ? activeAuditItems().map(x => x.id) : []
+  bke.agent({ cmd: 'audit', ids, go })
+}
+function setAiMode(m) {
+  if (ai.mode === m) return
+  ai.mode = m
+  drawAi(); drawAudit(); showAuditMarks()
+}
+for (const b of document.querySelectorAll('[data-ai-mode]')) b.onclick = () => setAiMode(b.dataset.aiMode)
+function drawAudit() {
+  const sum = $('aiAuditSum'), box = $('aiAuditList')
+  if (!ai.audit) { sum.hidden = true; box.replaceChildren(); return }
+  const list = activeAuditItems()
+  sum.hidden = false
+  sum.textContent = (list.length ? `${ai.audit.summary || `Tìm thấy ${list.length} chỗ nên xem lại.`}` : 'Nội dung rõ ràng, không còn điểm nào cần xem.') + (ai.audit.cut ? ' (Tài liệu rất dài nên AI mới soi phần đầu.)' : '')
+  box.replaceChildren(...list.map(it => {
+    const goHere = async () => {
+      box.querySelectorAll('.issue.on').forEach(x => x.classList.remove('on'))
+      c.classList.add('on')
+      if (isPdf()) await showPdf(it.page, it.box)
+      else await agent({ cmd: 'audit', ids: activeAuditItems().map(x => x.id), go: it.id })
+    }
+    const useAi = async e => {
+      e.stopPropagation()
+      setAiMode('sua')
+      if (isPdf()) {
+        await showPdf(it.page, it.box)
+        const v = pdf.views.get(it.page), o = v?.texts[it.n] || findNear(it.page, [it.box[0], it.box[1]])
+        if (o) pickPdf({ kind: 'text', i: it.page, o })
+      } else {
+        await agent({ cmd: 'audit', ids: [], go: it.id })
+      }
+      $('aiNote').value = it.suggest
+      drawHints()
+      $('aiNote').focus()
+      $('aiNote').setSelectionRange($('aiNote').value.length, $('aiNote').value.length)
+    }
+    const goRelated = async e => {
+      e.stopPropagation()
+      if (isPdf() && it.relatedPage !== undefined) await showPdf(it.relatedPage, it.relatedBox)
+      else if (it.related != null) await agent({ cmd: 'audit', ids: activeAuditItems().map(x => x.id), go: it.related })
+    }
+    const skip = e => { e.stopPropagation(); ai.auditSkip.add(it.key); drawAudit(); showAuditMarks() }
+    const c = el('div', { className: 'issue', tabIndex: 0 },
+      el('h3', {}, el('span', { className: 'audit-tag ' + it.type, textContent: AUDIT_LABEL[it.type] || it.type }), it.page !== undefined ? `Trang ${it.page + 1}` : 'Cần xem lại'),
+      el('p', { className: 'quote', textContent: `"${it.quote.length > 90 ? it.quote.slice(0, 87) + '...' : it.quote}"` }),
+      el('p', { textContent: it.reason }),
+      el('div', { className: 'acts' },
+        el('button', { className: 'main', textContent: 'Nhờ AI xử lý', onclick: useAi }),
+        it.type === 'mau_thuan' && (it.related != null || it.relatedPage !== undefined) && el('button', { textContent: 'Xem chỗ đối chiếu', onclick: goRelated }),
+        el('button', { textContent: 'Bỏ qua', onclick: skip })))
+    c.onclick = goHere
+    c.onkeydown = e => { if (e.key === 'Enter' && e.target === c) goHere() }
+    return c
+  }))
+}
+async function runAudit(onlyPicked) {
+  if (isPdf()) await finishTyping()
+  const d = doc.file
+  let payload = {}
+  if (onlyPicked) {
+    if (isPdf()) {
+      const at = ai.picks.length ? ai.picks.map(({ page, n }) => ({ page, n })) : pdf.sel?.kind === 'text' ? [{ page: pdf.sel.i, n: pdf.sel.o.n }] : []
+      if (!at.length) return toast('Hãy bấm vào đoạn chữ muốn soi trước.')
+      payload = { at }
+    } else {
+      const ids = ai.picks.length ? ai.picks : sel?.id != null ? [sel.id] : []
+      if (!ids.length) return toast('Hãy bấm vào đoạn chữ muốn soi trước.')
+      payload = { ids }
+    }
+  }
+  const r = await aiRun('AI đang đọc và soi nội dung...', () => bke.aiAudit(payload))
+  if (!r || doc.file !== d) return
+  ai.audit = r; ai.auditSkip = new Set()
+  drawAudit(); showAuditMarks()
+}
+$('aiAuditAll').onclick = () => runAudit(false)
+$('aiAuditPick').onclick = () => runAudit(true)
 async function aiScope() {
   if (!ai.open) return
   const n = ++ai.n, short = (t, m = 90) => (t.length > m ? t.slice(0, m - 3).trimEnd() + '...' : t), join = l => (l.length > 1 ? short(l.slice(0, 3).map(t => short(t, 32)).join('", "') + (l.length > 3 ? '", ...' : ''), 130) : short(l[0]))
@@ -1214,14 +1301,14 @@ async function toggleAi(on) {
   $('aiPanel').hidden = !on
   $('ai').classList.toggle('on', on); $('ai').setAttribute('aria-expanded', on)
   fitFrame(); fitPdf(on)
-  if (!on) { ai.multi = false; clearPicks() }
+  if (!on) { ai.multi = false; clearPicks(); showAuditMarks() }
   if (!isPdf() && doc) bke.agent({ cmd: 'aiPick', on, multi: false })
   if (!on) return
   $('aiStartNote').textContent = ''
-  ai.found = null; drawAi() // khóa nút tới khi tìm xong AI trên máy
+  ai.found = null; drawAi(); drawAudit(); showAuditMarks() // khóa nút tới khi tìm xong AI trên máy
   await aiLook(); aiScope()
 }
-function resetAi() { ai.result = null; ai.scope = null; ai.picks = []; ai.multi = false; $('aiNote').value = ''; drawHints(); toggleAi(false) }
+function resetAi() { ai.result = null; ai.scope = null; ai.picks = []; ai.multi = false; ai.mode = 'sua'; ai.audit = null; ai.auditSkip = new Set(); $('aiNote').value = ''; drawHints(); drawAudit(); toggleAi(false) }
 $('ai').onclick = () => { cancelColor(); toggleAi(!ai.open) }
 $('aiClose').onclick = () => toggleAi(false)
 async function aiLook() {

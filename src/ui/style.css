@@ -189,6 +189,17 @@ body.phone #pdf::-webkit-scrollbar-thumb{background:#8a9a97;border-radius:3px}
 #aiPick{display:flex;flex-wrap:wrap;gap:6px}
 #aiPick button{height:34px;padding:0 11px;font-size:14px}
 #aiPick button.on{background:#d5e8f8;border-color:var(--sel);font-weight:600}
+#aiModes{display:grid;grid-template-columns:1fr 1fr;gap:6px}
+#aiModes button{height:36px;font-weight:600}
+#aiModes button.on{background:#cfe6e2;border-color:var(--teal);color:var(--teal-d)}
+#aiEditBox,#aiAuditBox{display:grid;gap:10px}
+#aiAuditSum{color:var(--soft);font-size:14px}
+#aiAuditList{display:grid;gap:8px}
+.audit-tag{display:inline-block;padding:2px 8px;margin-right:6px;border-radius:99px;font-size:12px;font-weight:600;vertical-align:middle}
+.audit-tag.so_sai{background:#fde8d3;color:#9a3412}
+.audit-tag.nhay_buoc{background:#fdf1c7;color:#854d0e}
+.audit-tag.mau_thuan{background:#fbe1de;color:#991b1b}
+.audit-tag.mo_ho{background:#dcedfa;color:#0c5f94}
 .mark.pick{background:rgba(27,127,209,.25);outline-color:var(--sel)}
 .area{position:fixed;z-index:6;background:rgba(27,127,209,.1);border:1px solid var(--sel);pointer-events:none}
 #tabs{display:flex;gap:4px;align-items:flex-end;padding:6px 12px 0;background:#e3eae8;overflow-x:auto;scrollbar-width:none}

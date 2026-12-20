@@ -4,7 +4,7 @@ import { HtmlDoc } from '../src/core/html-engine.mjs'
 import { bundle } from '../src/core/bundle.mjs'
 import { tidy } from '../src/core/vietnamese.mjs'
 import { setFaces } from '../src/core/fonts.mjs'
-import { assist, assistPdf } from '../src/core/ai.mjs'
+import { assist, assistPdf, auditHtml, auditPdf } from '../src/core/ai.mjs'
 import { connect, install, NGUON, PAGES } from '../src/core/nguon-ai.mjs'
 import { AiError, aiError } from '../src/core/ai-loi.mjs'
 import { found } from './chay.mjs'
@@ -356,6 +356,12 @@ const ai = {
       return r
     }
     return assist(o, { ai, signal, commit, doc: () => st.html, show: async (doc, patch) => { st.aiAfter = doc.s; refresh(); await ask({ cmd: 'patch', patch: localPatch(patch) }) } })
+  }),
+  aiAudit: o => job(async signal => {
+    const ai = agreed()
+    if (!ai) throw aiError('dang-nhap')
+    if (st.pdf) return auditPdf(o, { ai, signal, pdf: () => st.pdf })
+    return auditHtml(o, { ai, signal, commit, doc: () => st.html })
   }),
   aiBack: async () => {
     await commit()

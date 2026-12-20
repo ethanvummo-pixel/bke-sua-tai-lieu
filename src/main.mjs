@@ -9,7 +9,7 @@ import { update, startUpdater, checkNow, installNow, takeReopen } from './core/u
 import { bundle } from './core/bundle.mjs'
 import { Tabs } from './core/the-file.mjs'
 import { tidy } from './core/vietnamese.mjs'
-import { assist, assistPdf } from './core/ai.mjs'
+import { assist, assistPdf, auditHtml, auditPdf } from './core/ai.mjs'
 import { connect, install, NGUON, PAGES } from './core/nguon-ai.mjs'
 import { found } from './core/chay.mjs'
 import { AiError, aiError } from './core/ai-loi.mjs'
@@ -282,6 +282,12 @@ handle('ai:write', (st, o) => job(st, async signal => {
     return r
   }
   return assist(o, { ai, signal, commit: () => commit(st), doc: () => st.html, show: async (doc, patch) => { st.aiAfter = doc.s; refresh(st); await ask(st, { cmd: 'patch', patch }) } })
+}))
+handle('ai:audit', (st, o) => job(st, async signal => {
+  const ai = await agreed()
+  if (!ai) throw aiError('dang-nhap')
+  if (st.pdf) return auditPdf(o, { ai, signal, pdf: () => st.pdf })
+  return auditHtml(o, { ai, signal, commit: () => commit(st), doc: () => st.html })
 }))
 // Trả lại như cũ, chỉ khi từ lúc AI viết xong chưa ai sửa gì thêm
 handle('ai:back', async st => {

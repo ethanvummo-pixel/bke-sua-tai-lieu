@@ -125,26 +125,41 @@
       <p id="aiStartNote" role="status"></p>
     </section>
     <section id="aiWork">
-      <p id="aiTarget"></p>
-      <div id="aiPick">
-        <button id="aiMulti" aria-pressed="false" title="Bật rồi bấm từng đoạn để thêm hoặc bớt. Giữ Ctrl khi bấm cũng được">Chọn nhiều phần</button>
-        <button id="aiAll">Cả trang</button>
-        <button id="aiWider" title="Chọn khung chứa chỗ đang chọn">Khung lớn hơn</button>
-        <button id="aiNone">Bỏ chọn</button>
+      <div id="aiModes" role="tablist">
+        <button data-ai-mode="sua" class="on" role="tab" aria-selected="true">Sửa tại chỗ</button>
+        <button data-ai-mode="soi" role="tab" aria-selected="false">Soi nội dung</button>
       </div>
-      <div id="aiChat">
-        <label for="aiNote">Bạn muốn AI làm gì?</label>
-        <textarea id="aiNote" rows="4" maxlength="2000" placeholder="Gõ yêu cầu ở đây, hoặc bấm một gợi ý bên dưới rồi viết thêm. Nhấn Enter để gửi"></textarea>
-        <button id="aiSend" class="main">Gửi</button>
+      <div id="aiEditBox">
+        <p id="aiTarget"></p>
+        <div id="aiPick">
+          <button id="aiMulti" aria-pressed="false" title="Bật rồi bấm từng đoạn để thêm hoặc bớt. Giữ Ctrl khi bấm cũng được">Chọn nhiều phần</button>
+          <button id="aiAll">Cả trang</button>
+          <button id="aiWider" title="Chọn khung chứa chỗ đang chọn">Khung lớn hơn</button>
+          <button id="aiNone">Bỏ chọn</button>
+        </div>
+        <div id="aiChat">
+          <label for="aiNote">Bạn muốn AI làm gì?</label>
+          <textarea id="aiNote" rows="4" maxlength="2000" placeholder="Gõ yêu cầu ở đây, hoặc bấm một gợi ý bên dưới rồi viết thêm. Nhấn Enter để gửi"></textarea>
+          <button id="aiSend" class="main">Gửi</button>
+        </div>
+        <p class="cap">Gợi ý, bấm để đưa vào khung:</p>
+        <div id="aiTasks">
+          <button data-ai="ky" aria-pressed="false">Viết kỹ hơn</button>
+          <button data-ai="buoc" aria-pressed="false">Thêm bước còn thiếu</button>
+          <button data-ai="gon" aria-pressed="false">Viết gọn lại</button>
+          <button data-ai="de" aria-pressed="false">Viết dễ hiểu hơn</button>
+        </div>
+        <p class="cap" id="aiStepNote" hidden>Thêm bước chỉ có với file HTML, vì trang PDF không tự đẩy phần dưới xuống.</p>
       </div>
-      <p class="cap">Gợi ý, bấm để đưa vào khung:</p>
-      <div id="aiTasks">
-        <button data-ai="ky" aria-pressed="false">Viết kỹ hơn</button>
-        <button data-ai="buoc" aria-pressed="false">Thêm bước còn thiếu</button>
-        <button data-ai="gon" aria-pressed="false">Viết gọn lại</button>
-        <button data-ai="de" aria-pressed="false">Viết dễ hiểu hơn</button>
+      <div id="aiAuditBox" hidden>
+        <p class="cap">AI đọc lại để chỉ ra chỗ sơ sài, nhảy bước, mâu thuẫn hoặc mơ hồ. AI chỉ nêu lý do, không tự sửa.</p>
+        <div class="acts">
+          <button id="aiAuditAll" class="main">Soi cả tài liệu</button>
+          <button id="aiAuditPick" disabled>Soi chỗ đang chọn</button>
+        </div>
+        <p id="aiAuditSum" role="status" hidden></p>
+        <div id="aiAuditList"></div>
       </div>
-      <p class="cap" id="aiStepNote" hidden>Thêm bước chỉ có với file HTML, vì trang PDF không tự đẩy phần dưới xuống.</p>
     </section>
     <section id="aiBusy"><svg class="turn" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.6-5.9M20 3v4.5h-4.5"/></svg><p id="aiBusyText"></p><button id="aiStop">Dừng</button></section>
     <section id="aiDone">
