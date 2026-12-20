@@ -107,7 +107,7 @@ bke.onEvent(e => {
   else if (e.type === 'key') key(e.key, e.shift)
   else if (e.type === 'image') useImage(e)
   else if (e.type === 'dropFile') open(e.path)
-  else if (e.type === 'loaded') { const at = places.get(doc?.tab); if (at?.y || at?.x) agent({ cmd: 'goScroll', ...at }); if (check.auto) autoCheck(); sel = null; if (mode !== 'edit') agent({ cmd: 'mode', mode }); if (ai.open) { ai.picks = []; agent({ cmd: 'aiPick', on: true, multi: ai.multi }) } tools(); aiScope(); if (ai.result) agent({ cmd: 'news', ids: ai.result.touched }) }
+  else if (e.type === 'loaded') { const at = places.get(doc?.tab); if (at?.y || at?.x) agent({ cmd: 'goScroll', ...at }); if (check.auto) autoCheck(); sel = null; if (mode !== 'edit') agent({ cmd: 'mode', mode }); if (ai.open) { ai.picks = []; agent({ cmd: 'aiPick', on: true, multi: ai.multi }); showAuditMarks() } tools(); aiScope(); if (ai.result) agent({ cmd: 'news', ids: ai.result.touched }) }
 })
 
 // ---- Mở, lưu, xuất ----
@@ -115,6 +115,7 @@ bke.onEvent(e => {
 let turn = Promise.resolve()
 const inTurn = fn => (turn = turn.then(fn).catch(e => toast(e.message)))
 const places = new Map() // chỗ đang xem của từng thẻ
+const audits = new Map() // kết quả Soi nội dung của từng thẻ
 const open = file => inTurn(async () => {
   await settleDoc()
   const r = await ask(bke.open(file))
@@ -124,6 +125,8 @@ const open = file => inTurn(async () => {
 async function settleDoc() {
   cancelColor()
   if (!doc) return
+  if (ai.audit || ai.mode !== 'sua') audits.set(doc.tab, { mode: ai.mode, audit: ai.audit, skip: new Set(ai.auditSkip) })
+  else audits.delete(doc.tab)
   if (isPdf()) { await finishTyping(); places.set(doc.tab, { zoom: check.zoom || pdf.zoom, grid: pdf.grid, gridZoom: pdf.gridZoom, top: $('pdf').scrollTop }); return }
   if (!$('svgEdit').hidden) await svgDone()
   const at = await bke.agent({ cmd: 'where' })
@@ -148,9 +151,11 @@ const closeTab = id => inTurn(async () => {
   const r = await ask(bke.tabClose(id))
   if (!r) return
   places.delete(id)
+  audits.delete(id)
   if (!r.tab) showNone(); else if (r.tab !== doc.tab) show(r)
 })
 function showNone() {
+  audits.clear()
   closePalette(); resetCheck(); resetAi()
   doc = null; sel = null; mode = 'edit'
   $('toast').classList.remove('show')
@@ -185,6 +190,8 @@ bke.onLeave(() => inTurn(async () => {
 function show(r) {
   closePalette()
   resetCheck(); resetAi()
+  const kept = audits.get(r.tab)
+  if (kept) { ai.mode = kept.mode; ai.audit = kept.audit; ai.auditSkip = new Set(kept.skip) }
   if (doc) $('toast').classList.remove('show')
   doc = r; sel = null; mode = 'edit'
   $('svgEdit').hidden = true
@@ -202,7 +209,7 @@ function show(r) {
     autoCheck()
     if (r.info.scan) toast('PDF này là ảnh chụp (scan) nên chưa sửa chữ được. Vẫn thêm chữ và hình lên trên được.')
   }
-  drawTabs(r); tools()
+  drawTabs(r); tools(); drawAi(); drawAudit()
 }
 async function save() {
   if (!doc) return
@@ -216,7 +223,7 @@ async function save() {
 $('open').onclick = $('openBig').onclick = () => open()
 $('save').onclick = save
 $('saveAs').onclick = async () => { if (isPdf()) await finishTyping(); const r = await ask(bke.saveAs()); if (r) { show(r); toast(`Đang sửa file mới "${r.name}".`) } }
-$('restore').onclick = async () => { const r = await ask(bke.restore()); if (r) { show(r); toast('Đã quay lại bản gốc.') } }
+$('restore').onclick = async () => { const was = doc?.tab; const r = await ask(bke.restore()); if (r) { audits.delete(was); show(r); toast('Đã quay lại bản gốc.') } }
 for (const b of document.querySelectorAll('[data-export]')) b.onclick = async () => {
   if (isPdf()) await finishTyping()
   toast('Đang xuất file...')
@@ -1185,6 +1192,8 @@ function drawAi() {
   $('aiRecheck').hidden = !ai.lack
   for (const b of document.querySelectorAll('[data-noi]')) { const k = b.dataset.noi, has = !ai.found || ai.found[k]; b.disabled = !ai.found; b.hidden = !!ai.lack; b.classList.toggle('main', !!has); b.textContent = has ? 'Dùng ' + AI_NAME[k] : `Cài và dùng ${AI_NAME[k]}` }
   for (const b of document.querySelectorAll('[data-ai-mode]')) { const on = b.dataset.aiMode === ai.mode; b.classList.toggle('on', on); b.setAttribute('aria-selected', on) }
+  const soiBtn = document.querySelector('[data-ai-mode="soi"]')
+  if (soiBtn) { const left = activeAuditItems().length; soiBtn.textContent = left ? `Soi nội dung (${left})` : 'Soi nội dung' }
   $('aiEditBox').hidden = ai.mode !== 'sua'
   $('aiAuditBox').hidden = ai.mode !== 'soi'
   $('aiWider').hidden = isPdf() || ai.picks.length > 0
@@ -1210,7 +1219,8 @@ function setAiMode(m) {
 }
 for (const b of document.querySelectorAll('[data-ai-mode]')) b.onclick = () => setAiMode(b.dataset.aiMode)
 function drawAudit() {
-  const sum = $('aiAuditSum'), box = $('aiAuditList')
+  const sum = $('aiAuditSum'), box = $('aiAuditList'), soiBtn = document.querySelector('[data-ai-mode="soi"]')
+  if (soiBtn) { const left = activeAuditItems().length; soiBtn.textContent = left ? `Soi nội dung (${left})` : 'Soi nội dung' }
   if (!ai.audit) { sum.hidden = true; box.replaceChildren(); return }
   const list = activeAuditItems()
   sum.hidden = false
