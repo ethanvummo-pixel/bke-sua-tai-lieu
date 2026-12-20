@@ -298,7 +298,7 @@ async function useFonts() {
   f.value = now
   st.pdf?.pages.clear() // tên font của từng đoạn chữ phải tính lại
 }
-const PDF_OPS = new Set(['fixIssue', 'fixAll', 'editText', 'moveText', 'addText', 'removeImage', 'placeImage', 'replaceImage', 'addImage', 'undo', 'redo'])
+const PDF_OPS = new Set(['fixIssue', 'fixAll', 'editText', 'moveText', 'addText', 'removeImage', 'placeImage', 'replaceImage', 'addImage', 'rotatePages', 'deletePages', 'reorderPages', 'undo', 'redo'])
 async function pdfOp(name, ...a) {
   if (!PDF_OPS.has(name)) throw new Error('Lệnh không hỗ trợ')
   const p = st.pdf, { depth, rev } = p
@@ -450,10 +450,14 @@ window.bke = {
   exportAs: call(async (kind, paper) => {
     await commit()
     if (kind === 'pdf' && st.html) { await print(paper); return null }
-    const h = await pickPlace(rename('', kind), kind)
+    const reader = kind === 'reader', ext = reader ? 'html' : kind
+    const h = await pickPlace(rename(reader ? ' - đọc điện thoại' : '', ext), ext)
     if (!h) return null
     if (st.handle && (await h.isSameEntry(st.handle))) throw new Error('Hãy chọn tên khác với file đang mở')
-    await writeTo(h, kind === st.kind ? content() : new TextEncoder().encode(st.pdf.toHtml(st.name.replace(/\.[^.]+$/, ''))))
+    const baseName = st.name.replace(/\.[^.]+$/, '')
+    const data = reader ? new TextEncoder().encode(st.pdf.toReaderHtml(baseName))
+      : kind === st.kind ? content() : new TextEncoder().encode(st.pdf.toHtml(baseName))
+    await writeTo(h, data)
     return { name: h.name }
   }),
   pickImage: call(async () => {
@@ -464,9 +468,39 @@ window.bke = {
   }),
   fullscreen: call(yes => (yes ? document.documentElement.requestFullscreen() : document.fullscreenElement && document.exitFullscreen())),
   typing: call(yes => { if (st.editing !== yes) { st.editing = yes; refresh() } }),
-  pdfPage: call(async (i, scale) => { await breathe(); return !st.pdf || i >= st.pdf.count ? null : { png: st.pdf.render(i, Math.min(4, scale)), ...st.pdf.view(i) } }),
+  pdfPage: call(async (i, scale, onlyPng) => { await breathe(); return !st.pdf || i >= st.pdf.count ? null : onlyPng ? { png: st.pdf.render(i, Math.min(4, scale)), rev: st.pdf.rev } : { png: st.pdf.render(i, Math.min(4, scale)), ...st.pdf.view(i) } }),
   pdfCheck: call(async i => { await breathe(); return i < st.pdf.count ? { list: st.pdf.check(i) } : { done: true, fonts: st.pdf.looseFonts() } }),
   pdfOp: call(pdfOp),
+  pdfInsert: call(async at => {
+    if (!st.pdf) return null
+    const got = await showOpenFilePicker({ multiple: true, types: [TYPES.pdf] }).catch(giveUp)
+    if (!got?.length) return null
+    let pos = Number.isInteger(at) ? at : st.pdf.count, added = 0, last = null
+    for (const h of got) {
+      const f = await h.getFile()
+      last = st.pdf.insertPages(pos, new Uint8Array(await f.arrayBuffer()))
+      pos += last.added; added += last.added
+    }
+    st.editing = false; refresh()
+    return { rev: last.rev, pages: last.pages, added, at: pos - added }
+  }),
+  pdfExtract: call(async indices => {
+    if (!st.pdf) return null
+    const list = (indices || []).filter(i => Number.isInteger(i) && i >= 0 && i < st.pdf.count)
+    if (!list.length) throw new Error('Hãy chọn trang muốn trích ra')
+    const suffix = list.length === 1 ? ` - trang ${list[0] + 1}` : ` - trích ${list.length} trang`
+    const h = await pickPlace(rename(suffix, 'pdf'), 'pdf')
+    if (!h) return null
+    if (st.handle && (await h.isSameEntry(st.handle))) throw new Error('Hãy chọn tên khác với file đang mở')
+    await writeTo(h, new Uint8Array(st.pdf.extractPages(list)))
+    return { name: h.name, count: list.length }
+  }),
+  pdfReader: call(async () => {
+    await breathe()
+    if (!st.pdf) return null
+    return { html: st.pdf.toReaderHtml(st.name.replace(/\.[^.]+$/, '')) }
+  }),
+  readerFrame: (frame, html) => fill(frame, html, () => {}),
   bundle: call(async () => {
     const origins = ['https://*/*', 'http://*/*']
     if (!(await chrome.permissions.contains({ origins })) && !(await chrome.permissions.request({ origins }))) throw new Error('Cần cho phép tải từ các trang web thì mới gom được.')

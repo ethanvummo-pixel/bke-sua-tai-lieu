@@ -40,13 +40,13 @@ svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:2;stroke-l
 
 #viewbar{display:none;align-items:center;gap:8px;padding:8px 14px;background:#fff;border-bottom:1px solid var(--line)}
 #viewbar button,#bar .row:first-child button:not(.ico):not([aria-label]):not(.list button){height:40px;padding:0 16px}
-#devices .on{background:#cfe6e2;border-color:var(--teal);color:var(--teal-d);font-weight:600}
+#devices .on,#pdfReadMode .on{background:#cfe6e2;border-color:var(--teal);color:var(--teal-d);font-weight:600}
 body.viewing #viewbar{display:flex}
 body.viewing #bar{display:none}
 body.viewing #pdf{background:#2b3533}
 body.phone #stage{background:#dfe5e3}
 body.phone main{display:grid;place-items:center;background:#dfe5e3}
-body.phone #frame,body.phone #pdf{width:390px;height:min(844px,calc(100% - 28px));border:9px solid #20302e;border-radius:26px;box-sizing:content-box;max-height:calc(100% - 46px)}
+body.phone #frame,body.phone #readerFrame,body.phone #pdf{width:390px;height:min(844px,calc(100% - 28px));border:9px solid #20302e;border-radius:26px;box-sizing:content-box;max-height:calc(100% - 46px)}
 
 #stage{flex:1;min-height:0;display:flex}
 main{flex:1;min-width:0;min-height:0;position:relative;overflow:hidden}
@@ -72,7 +72,7 @@ body.viewing .mark{display:none}
 #checkCount{min-width:22px;height:22px;padding:0 6px;border-radius:11px;background:#b3261e;color:#fff;font-size:13px;line-height:22px;text-align:center}
 #check.on,#ai.on{background:#d9ebe8}
 body.viewing .side{display:none}
-#frame{width:100%;height:100%;border:0;background:#fff;display:block}
+#frame,#readerFrame{width:100%;height:100%;border:0;background:#fff;display:block}
 #empty{height:100%;display:grid;place-content:center;justify-items:center;text-align:center;gap:6px;padding:24px}
 #empty h1{font-size:30px;margin:0;color:var(--teal)}
 #empty p{margin:0 0 14px;font-size:17px;color:var(--soft)}
@@ -96,6 +96,21 @@ body.drop main::after{content:"Thả file vào đây";position:absolute;inset:12
 #pdf.placing .page{cursor:crosshair}
 #pdf.placing .hit{pointer-events:none}
 #pdf.preview .hit{display:none}
+.pfoot{display:none}
+#pdf.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(var(--card-w,210px),1fr));gap:18px;align-content:start;padding:20px}
+#pdf.grid .page{width:100%!important;height:auto!important;margin:0;padding:12px 12px 8px;border-radius:10px;border:2px solid transparent;box-shadow:0 2px 8px #0002;display:flex;flex-direction:column;align-items:center;justify-content:space-between;gap:8px;cursor:pointer;transition:border-color .12s,background .12s}
+#pdf.grid .page:hover{border-color:#8abce6}
+#pdf.grid .page.picked{border-color:var(--sel);background:#eaf4fd;box-shadow:0 0 0 2px #1b7fd12a,0 4px 12px #0002}
+#pdf.grid .page.dragging{opacity:.48}
+#pdf.grid .page.drop-before::before,#pdf.grid .page.drop-after::after{content:"";position:absolute;top:4px;bottom:4px;width:4px;border-radius:2px;background:var(--sel)}
+#pdf.grid .page.drop-before::before{left:-11px}
+#pdf.grid .page.drop-after::after{right:-11px}
+#pdf.grid .page>img{width:auto;height:auto;max-width:100%;max-height:var(--card-h,235px);object-fit:contain;box-shadow:0 1px 5px #0003;background:#fff}
+#pdf.grid .pfoot{display:flex;width:100%;align-items:center;justify-content:space-between;font-size:13px;font-weight:600;color:var(--soft)}
+#pdf.grid .pchk{width:22px;height:22px;border-radius:6px;border:1.5px solid var(--line);background:#fff;color:transparent;display:grid;place-items:center;font-size:13px}
+#pdf.grid .page.picked .pchk{background:var(--sel);border-color:var(--sel);color:#fff}
+#pdf.grid .page.picked .pnum{color:var(--sel)}
+#pdf.grid .hit,#pdf.grid .mark{display:none!important}
 
 #svgEdit{position:fixed;top:120px;left:50%;transform:translateX(-50%);display:flex;gap:8px;align-items:center;padding:12px 14px;background:#fff;border:1px solid var(--line);border-radius:10px;box-shadow:0 10px 30px #0004;z-index:10}
 #svgText{width:320px;height:34px;padding:0 10px;border:1px solid var(--line);border-radius:6px}

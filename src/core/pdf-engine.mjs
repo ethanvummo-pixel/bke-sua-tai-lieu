@@ -4,6 +4,7 @@ import * as mupdf from 'mupdf'
 import { faceForPdf, pickFace, cleanName, pdfFamily } from './fonts.mjs'
 import { oldKind, recode, tidy } from './vietnamese.mjs'
 import { findDo, mul, inv, num, unitBox } from './pdf-content.mjs'
+import { toReaderHtml } from './pdf-reader.mjs'
 
 const RGB = mupdf.ColorSpace.DeviceRGB
 const EMOJI = /\p{Extended_Pictographic}|[\ufe0f\u200d\u{1f1e6}-\u{1f1ff}]/u
@@ -54,6 +55,26 @@ export class PdfDoc {
       const pix = p.toPixmap(mupdf.Matrix.scale(scale, scale), RGB, false, true)
       const out = Buffer.from(pix.asPNG()); pix.destroy()
       return out
+    })
+  }
+
+  // Cắt một vùng trên trang thành ảnh gọn (PNG hoặc JPEG tùy bên nào nhẹ hơn)
+  crop(i, box = null, scale = 2) {
+    return this.#withPage(i, p => {
+      const pb = p.getBounds()
+      const b = box ? [Math.max(pb[0], box[0]), Math.max(pb[1], box[1]), Math.min(pb[2], box[2]), Math.min(pb[3], box[3])] : pb
+      const x0 = Math.floor(b[0] * scale), y0 = Math.floor(b[1] * scale)
+      const x1 = Math.max(x0 + 1, Math.ceil(b[2] * scale)), y1 = Math.max(y0 + 1, Math.ceil(b[3] * scale))
+      const pix = new mupdf.Pixmap(RGB, [x0, y0, x1, y1], false)
+      pix.clear(255)
+      const dev = new mupdf.DrawDevice(mupdf.Matrix.scale(scale, scale), pix)
+      p.run(dev, mupdf.Matrix.identity)
+      dev.close(); dev.destroy()
+      const png = pix.asPNG(), jpg = pix.asJPEG(84, false)
+      const [type, raw] = png.length <= jpg.length ? ['png', png] : ['jpeg', jpg]
+      const data = Buffer.from(raw)
+      pix.destroy()
+      return { type, data, w: x1 - x0, h: y1 - y0 }
     })
   }
 
@@ -263,13 +284,13 @@ export class PdfDoc {
       for (const x of this.log.slice(0, keep)) this.#replay(x)
     }
     this.ahead += n; this.#forgetFonts(); this.#reset()
-    return { rev: this.rev }
+    return { rev: this.rev, pages: this.info().pages }
   }
   redo() {
     if (!this.ahead) return { empty: true }
     if (this.redoable) { this.doc.redo(); this.depth++; this.redoable-- } else this.#replay(this.log[this.depth])
     this.ahead--; this.#forgetFonts(); this.#reset()
-    return { rev: this.rev }
+    return { rev: this.rev, pages: this.info().pages }
   }
 
   // Thư viện nhận ra font cũ theo nội dung và dùng lại bản đã nhúng, kể cả khi bản đó vừa bị hoàn tác mất,
@@ -756,6 +777,77 @@ export class PdfDoc {
       this.#append(page, `q ${m.map(num).join(' ')} cm /${name} Do Q\n`)
       return { box: [x, y, x + w, y + h] }
     }))
+  }
+
+  // ---- Quản lý cấp trang: xoay, xóa, đổi thứ tự, chèn, trích xuất ----
+  rotatePages(indices, deg = 90) {
+    const list = [...new Set(indices || [])].filter(i => Number.isInteger(i) && i >= 0 && i < this.count)
+    if (!list.length) throw new Error('Hãy chọn trang muốn xoay')
+    if (!deg || deg % 90) throw new Error('Góc xoay phải là bội của 90 độ')
+    return this.#op('rotatePages', [list, deg], () => {
+      for (const i of list) this.#withPage(i, p => {
+        const o = p.getObject(), r = o.getInheritable('Rotate'), cur = r.isNumber() ? r.asNumber() : 0
+        o.put('Rotate', ((cur + deg) % 360 + 360) % 360)
+      })
+      return { pages: this.info().pages }
+    })
+  }
+
+  deletePages(indices) {
+    const list = [...new Set(indices || [])].filter(i => Number.isInteger(i) && i >= 0 && i < this.count)
+    if (!list.length) throw new Error('Hãy chọn trang muốn xóa')
+    if (list.length >= this.count) throw new Error('Không thể xóa hết tất cả các trang')
+    return this.#op('deletePages', [list], () => {
+      const drop = new Set(list), keep = []
+      for (let i = 0; i < this.count; i++) if (!drop.has(i)) keep.push(i)
+      this.doc.rearrangePages(keep)
+      return { pages: this.info().pages }
+    })
+  }
+
+  reorderPages(order) {
+    if (!Array.isArray(order) || order.length !== this.count || new Set(order).size !== this.count || order.some(i => !Number.isInteger(i) || i < 0 || i >= this.count)) {
+      throw new Error('Thứ tự trang không hợp lệ')
+    }
+    if (order.every((v, i) => v === i)) return { empty: true, rev: this.rev, pages: this.info().pages }
+    return this.#op('reorderPages', [[...order]], () => {
+      this.doc.rearrangePages(order)
+      return { pages: this.info().pages }
+    })
+  }
+
+  insertPages(at, srcBytes, srcIndices = null) {
+    const raw = srcBytes instanceof Uint8Array ? srcBytes.slice() : new Uint8Array(srcBytes)
+    let src
+    try { src = mupdf.Document.openDocument(raw, 'application/pdf') } catch { throw new Error('File PDF chèn vào bị hỏng hoặc không đọc được') }
+    try {
+      if (src.needsPassword()) throw new Error('File PDF chèn vào có mật khẩu. Hãy gỡ mật khẩu trước.')
+      const total = src.countPages()
+      const picks = srcIndices ? srcIndices.filter(i => Number.isInteger(i) && i >= 0 && i < total) : Array.from({ length: total }, (_, i) => i)
+      if (!picks.length) throw new Error('File PDF chèn vào không có trang nào hợp lệ')
+      const pos = Math.max(0, Math.min(this.count, Number.isInteger(at) ? at : this.count))
+      return this.#op('insertPages', [pos, raw, srcIndices ? [...picks] : null], () => {
+        const map = this.doc.newGraftMap()
+        try { picks.forEach((k, d) => map.graftPage(pos + d, src, k)) } finally { map.destroy() }
+        return { pages: this.info().pages, added: picks.length, at: pos }
+      })
+    } finally { src.destroy() }
+  }
+
+  extractPages(indices) {
+    const list = (indices || []).filter(i => Number.isInteger(i) && i >= 0 && i < this.count)
+    if (!list.length) throw new Error('Hãy chọn trang muốn trích ra')
+    const out = new mupdf.PDFDocument(), map = out.newGraftMap()
+    try {
+      for (const i of list) map.graftPage(-1, this.doc, i)
+      if (this.touchedFonts) out.subsetFonts()
+      return Buffer.from(out.saveToBuffer('garbage=3,compress').asUint8Array())
+    } finally { map.destroy(); out.destroy() }
+  }
+
+  // Xuất thành 1 file HTML tự xuống dòng để đọc trên điện thoại như sách EPUB
+  toReaderHtml(title = 'Tài liệu') {
+    return toReaderHtml(this, title)
   }
 
   // Ghi ra file. Dọn dẹp trên một bản sao để bản đang sửa vẫn hoàn tác được.

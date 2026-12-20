@@ -34,10 +34,20 @@
         <button data-export="pdf" data-paper="slide" data-for="html">PDF, khổ slide 16:9</button>
         <button data-export="pdf" data-for="pdf">File PDF</button>
         <button data-export="html">File HTML</button>
+        <button data-export="reader" data-for="pdf">Bản đọc điện thoại (tự xuống dòng)</button>
       </div></div>
   </div>
  </div>
  <div class="row" id="tools" hidden>
+  <button id="gridBtn" data-for="pdf" title="Xem nhiều trang kiểu PowerPoint để xóa, trích, chèn, xoay trang (Ctrl + G)" aria-pressed="false" hidden><svg viewBox="0 0 24 24"><path d="M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z"/></svg>Các trang</button>
+  <div class="grp" id="gridTools" hidden>
+    <button id="pageInsert" title="Chèn thêm trang từ file PDF khác"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg><span>Chèn trang</span></button>
+    <button id="pageRotL" title="Xoay trái 90°"><svg viewBox="0 0 24 24"><path d="M9 14 4 9l5-5"/><path d="M4 9h10a6 6 0 0 1 6 6v4"/></svg>Xoay trái</button>
+    <button id="pageRotR" title="Xoay phải 90°"><svg viewBox="0 0 24 24"><path d="m15 14 5-5-5-5"/><path d="M20 9H10a6 6 0 0 0-6 6v4"/></svg>Xoay phải</button>
+    <button id="pageExtract" title="Xuất các trang đang chọn ra thành 1 file PDF khác"><svg viewBox="0 0 24 24"><path d="M12 15V3M8 7l4-4 4 4M5 14v6h14v-6"/></svg><span>Trích ra file mới</span></button>
+    <button id="pageDelete" class="danger" title="Xóa các trang đang chọn (Delete)"><svg viewBox="0 0 24 24"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></svg><span>Xóa trang</span></button>
+    <button id="pageAll" title="Chọn hoặc bỏ chọn tất cả trang (Ctrl + A)">Chọn hết</button>
+  </div>
   <div class="grp fmt" hidden>
     <select id="font" title="Font chữ" aria-label="Font chữ" disabled></select>
     <button id="smaller" class="ico" title="Chữ nhỏ lại" aria-label="Chữ nhỏ lại" disabled>−</button>
@@ -53,7 +63,7 @@
     <button id="right" class="ico" title="Căn phải" aria-label="Căn phải" disabled><svg viewBox="0 0 24 24"><path d="M4 6h16M10 12h10M7 18h13"/></svg></button>
   </div>
   <span id="hint"></span>
-  <div class="grp">
+  <div class="grp" id="editTools">
     <button id="image" class="doc" disabled><svg viewBox="0 0 24 24"><path d="M3 5h18v14H3zM3 16l5-5 4 4 3-3 6 5"/></svg><span>Chèn hình</span></button>
     <button id="addText" class="doc" disabled><svg viewBox="0 0 24 24"><path d="M5 5h14M12 5v14M9 19h6"/></svg>Thêm chữ</button>
     <div class="menu" id="block" hidden><button data-menu id="blockBtn" title="Đổi chỗ, nhân đôi khối đang chọn">Khối ▾</button>
@@ -73,6 +83,10 @@
 <nav id="viewbar" aria-label="Đang xem">
   <button id="back" class="main" title="Quay lại sửa (Esc)"><svg viewBox="0 0 24 24"><path d="M20 12H4M10 6l-6 6 6 6"/></svg>Quay lại sửa</button>
   <div class="gap"></div>
+  <div class="grp" id="pdfReadMode" hidden>
+    <button id="readOrig" class="on" aria-pressed="true">Trang gốc</button>
+    <button id="readFlow" aria-pressed="false">Đọc kiểu EPUB (tự xuống dòng)</button>
+  </div>
   <div class="grp" id="devices">
     <button id="pc" class="on" aria-pressed="true"><svg viewBox="0 0 24 24"><path d="M3 4h18v12H3zM8 20h8M12 16v4"/></svg>Máy tính</button>
     <button id="phone" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="M7 2h10v20H7zM11 18h2"/></svg>Điện thoại</button>
@@ -88,6 +102,7 @@
     <p id="version"><span></span> <button id="checkUpdate">Kiểm tra bản mới</button></p>
   </section>
   <iframe id="frame" hidden></iframe>
+  <iframe id="readerFrame" hidden></iframe>
   <div id="pdf" hidden></div>
 </main>
 <aside id="panel" class="side" aria-label="Khám lỗi" hidden>

@@ -17,6 +17,8 @@ Sau khi cài, app tự tải bản mới và hiện nút để cập nhật.
 - Trợ lý AI: viết kỹ hơn, thêm bước, viết gọn, viết dễ hiểu. App chạy Codex (ChatGPT) hoặc Claude Code có trên máy với tài khoản của người dùng; chữ trong tài liệu được gửi tới AI đã chọn. Bôi chọn nhiều đoạn, cả trang hoặc vài chữ để sửa một lượt. Với PDF, AI viết lại từng đoạn, không thêm bước.
 - Có thêm bản tiện ích Chrome, Edge: `node scripts/dong-goi-tien-ich.mjs` tạo ra thư mục `dist-ext` từ cùng mã nguồn.
 - Mở nhiều file cùng lúc, mỗi file một thẻ, đóng riêng từng file.
+- Quản lý trang PDF kiểu PowerPoint: xem lưới nhiều trang trên một màn hình, chọn nhiều trang để xoay dọc/ngang, xóa trang, trích riêng ra file PDF mới, chèn thêm trang từ PDF khác và kéo thả đổi thứ tự trang.
+- Xuất PDF sang bản đọc điện thoại (kiểu EPUB): chữ tự động xuống dòng vừa màn hình, chọn cỡ chữ to nhỏ, đổi nền đọc, bôi xanh/đỏ/vàng, đánh dấu trang, chép toàn bộ ghi chú và lưu lại file kèm đánh dấu.
 - Kéo vạch xanh ở mép để giãn khung chữ, giãn cột của bảng và cột của các ô.
 - Xem trước trên máy tính và điện thoại.
 - Xuất HTML sang PDF và PDF sang HTML.

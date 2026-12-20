@@ -36,6 +36,7 @@ function serve(req) {
   const none = () => new Response('', { status: 404 })
   const st = docs.get(id)
   if (name === '__in__' && prints.has(id)) return html(prints.get(id))
+  if (name === '__doc_dt__' && st?.readerHtml) return html(st.readerHtml)
   if (!st?.file) return none()
   if (name === path.basename(st.file)) return st.html ? html(st.html.s) : none()
   const dir = path.dirname(st.file), file = path.resolve(dir, name)
@@ -46,7 +47,7 @@ function serve(req) {
 const argFile = argv => argv.slice(1).find(a => !a.startsWith('-') && kindOf(a))
 
 // Những gì thuộc về riêng từng file đang mở
-const OWN = ['file', 'kind', 'html', 'pdf', 'editing', 'signOk', 'stamp', 'original', 'aiAfter', 'aiSteps']
+const OWN = ['file', 'kind', 'html', 'pdf', 'editing', 'signOk', 'stamp', 'original', 'aiAfter', 'aiSteps', 'readerHtml']
 
 function createWindow(files = []) {
   const win = new BrowserWindow({
@@ -61,7 +62,7 @@ function createWindow(files = []) {
   wc.on('will-frame-navigate', e => {
     if (e.isMainFrame) return e.preventDefault()
     if (e.frame?.parent !== wc.mainFrame) return
-    if (!st.file || !e.url.startsWith(docUrl(st))) e.preventDefault()
+    if (!st.file || !(e.url.startsWith(docUrl(st)) || e.url.startsWith(`bke-doc://d${st.id}/__doc_dt__`))) e.preventDefault()
   })
   win.on('close', e => {
     if (st.force || !st.tabs.unsaved.length) return
@@ -349,9 +350,11 @@ handle('restore', async st => {
 })
 handle('export', async (st, kind, paper) => {
   await commit(st)
-  const to = await pickSave(st, kind)
+  const reader = kind === 'reader', ext = reader ? 'html' : kind
+  const to = await pickSave(st, ext, reader ? ' - đọc điện thoại' : '')
   if (!to) return null
-  const data = kind === st.kind ? content(st) : kind === 'pdf' ? await htmlToPdf(st, paper) : Buffer.from(st.pdf.toHtml(path.parse(st.file).name))
+  const data = reader ? Buffer.from(st.pdf.toReaderHtml(path.parse(st.file).name))
+    : kind === st.kind ? content(st) : kind === 'pdf' ? await htmlToPdf(st, paper) : Buffer.from(st.pdf.toHtml(path.parse(st.file).name))
   await safeWrite(to, Buffer.from(data))
   return { file: to, name: path.basename(to) }
 })
@@ -365,14 +368,46 @@ handle('pickImage', async st => {
 })
 handle('fullscreen', (st, on) => { st.win.setFullScreen(on) })
 handle('typing', (st, on) => { if (st.editing !== on) { st.editing = on; refresh(st) } })
-handle('pdf:page', (st, i, scale) => (!st.pdf || i >= st.pdf.count ? null : { png: st.pdf.render(i, Math.min(4, scale)), ...st.pdf.view(i) }))
+handle('pdf:page', (st, i, scale, onlyPng) => (!st.pdf || i >= st.pdf.count ? null : onlyPng ? { png: st.pdf.render(i, Math.min(4, scale)), rev: st.pdf.rev } : { png: st.pdf.render(i, Math.min(4, scale)), ...st.pdf.view(i) }))
 handle('pdf:check', (st, i) => (i < st.pdf.count ? { list: st.pdf.check(i) } : { done: true, fonts: st.pdf.looseFonts() }))
-const PDF_OPS = new Set(['fixIssue', 'fixAll', 'editText', 'moveText', 'addText', 'removeImage', 'placeImage', 'replaceImage', 'addImage', 'undo', 'redo'])
+const PDF_OPS = new Set(['fixIssue', 'fixAll', 'editText', 'moveText', 'addText', 'removeImage', 'placeImage', 'replaceImage', 'addImage', 'rotatePages', 'deletePages', 'reorderPages', 'undo', 'redo'])
 handle('pdf:op', (st, name, ...a) => {
   if (!PDF_OPS.has(name)) throw new Error('Lệnh không hỗ trợ')
   const r = st.pdf[name](...a)
   st.editing = false; refresh(st)
   return r
+})
+handle('pdf:insert', async (st, at, files) => {
+  if (!st.pdf) return null
+  let paths = Array.isArray(files) && files.length ? files : null
+  if (!paths) {
+    const r = await dialog.showOpenDialog(st.win, { title: 'Chọn file PDF muốn chèn thêm', filters: [{ name: 'Tài liệu PDF', extensions: ['pdf'] }], properties: ['openFile', 'multiSelections'] })
+    if (r.canceled || !r.filePaths.length) return null
+    paths = r.filePaths
+  }
+  let pos = Number.isInteger(at) ? at : st.pdf.count, added = 0, last = null
+  for (const f of paths) {
+    const buf = await fs.readFile(f)
+    last = st.pdf.insertPages(pos, new Uint8Array(buf))
+    pos += last.added; added += last.added
+  }
+  st.editing = false; refresh(st)
+  return { rev: last.rev, pages: last.pages, added, at: pos - added }
+})
+handle('pdf:extract', async (st, indices) => {
+  if (!st.pdf) return null
+  const list = (indices || []).filter(i => Number.isInteger(i) && i >= 0 && i < st.pdf.count)
+  if (!list.length) throw new Error('Hãy chọn trang muốn trích ra')
+  const suffix = list.length === 1 ? ` - trang ${list[0] + 1}` : ` - trích ${list.length} trang`
+  const to = await pickSave(st, 'pdf', suffix)
+  if (!to) return null
+  await safeWrite(to, st.pdf.extractPages(list))
+  return { file: to, name: path.basename(to), count: list.length }
+})
+handle('pdf:reader', st => {
+  if (!st.pdf) return null
+  st.readerHtml = st.pdf.toReaderHtml(path.parse(st.file).name)
+  return { url: `bke-doc://d${st.id}/__doc_dt__?t=${Date.now()}` }
 })
 
 app.on('second-instance', (_e, argv) => {
@@ -388,7 +423,7 @@ app.whenReady().then(() => {
   Menu.setApplicationMenu(null)
   protocol.handle('bke-doc', serve)
   session.defaultSession.setPermissionRequestHandler((_w, _p, cb) => cb(false))
-  session.defaultSession.on('will-download', e => e.preventDefault())
+  session.defaultSession.on('will-download', (e, item) => { if (!item.getURL().startsWith('blob:bke-doc://')) e.preventDefault() })
   const first = argFile(process.argv), files = first ? [first] : takeReopen()
   createWindow(files)
   startUpdater(u => { for (const s of docs.values()) s.win?.webContents.send('update', u) })

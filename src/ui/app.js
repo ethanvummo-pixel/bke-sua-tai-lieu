@@ -1,7 +1,8 @@
 const $ = id => document.getElementById(id)
+const el = (tag, props, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids.filter(Boolean)); return e }
 const bke = window.bke
 let doc = null, sel = null, mode = 'edit'
-const pdf = { pages: [], views: new Map(), zoom: 1, sel: null, typing: null, placing: false, seen: null }
+const pdf = { pages: [], views: new Map(), zoom: 1, gridZoom: 1, grid: false, wasGrid: false, gridSel: new Set(), gridLast: -1, flow: false, sel: null, typing: null, placing: false, seen: null }
 
 // ---- Thông báo ----
 let toastTimer
@@ -55,6 +56,28 @@ function tools() {
   // Hàng thứ hai luôn cao bằng nhau để trang không bị nhảy khi bấm vào chữ
   $('tools').hidden = !on
   const fmt = document.querySelector('.fmt')
+  const grid = isPdf() && pdf.grid && editing
+  $('gridBtn').classList.toggle('on', grid)
+  $('gridBtn').setAttribute('aria-pressed', grid)
+  $('gridTools').hidden = !grid
+  $('editTools').hidden = grid
+  if (grid) {
+    const nSel = pdf.gridSel.size, total = pdf.pages.length
+    fmt.hidden = true
+    $('pageRotL').disabled = $('pageRotR').disabled = $('pageExtract').disabled = !nSel
+    $('pageDelete').disabled = !nSel || nSel >= total
+    $('pageExtract').querySelector('span').textContent = nSel > 1 ? `Trích ${nSel} trang` : 'Trích ra file mới'
+    $('pageDelete').querySelector('span').textContent = nSel > 1 ? `Xóa ${nSel} trang` : 'Xóa trang'
+    $('pageInsert').querySelector('span').textContent = nSel === 1 ? `Chèn sau tr.${[...pdf.gridSel][0] + 1}` : 'Chèn trang'
+    $('pageAll').textContent = nSel === total && total > 0 ? 'Bỏ chọn' : 'Chọn hết'
+    $('zoomBox').hidden = false
+    $('zoom').textContent = Math.round(pdf.gridZoom * 100) + '%'
+    $('hint').hidden = false
+    $('hint').textContent = nSel
+      ? `Đang chọn ${nSel}/${total} trang — kéo để đổi chỗ, bấm đúp vào trang để sửa`
+      : `Có ${total} trang — bấm chọn trang (Ctrl/Shift chọn nhiều), bấm đúp để sửa`
+    return
+  }
   fmt.hidden = !ok || sel.kind === 'image'
   $('underline').hidden = $('bg').hidden = isPdf()
   $('block').hidden = !ok || isPdf()
@@ -101,7 +124,7 @@ const open = file => inTurn(async () => {
 async function settleDoc() {
   cancelColor()
   if (!doc) return
-  if (isPdf()) { await finishTyping(); places.set(doc.tab, { zoom: check.zoom || pdf.zoom, top: $('pdf').scrollTop }); return }
+  if (isPdf()) { await finishTyping(); places.set(doc.tab, { zoom: check.zoom || pdf.zoom, grid: pdf.grid, gridZoom: pdf.gridZoom, top: $('pdf').scrollTop }); return }
   if (!$('svgEdit').hidden) await svgDone()
   const at = await bke.agent({ cmd: 'where' })
   if (at && !at.error) places.set(doc.tab, at)
@@ -132,9 +155,9 @@ function showNone() {
   doc = null; sel = null; mode = 'edit'
   $('toast').classList.remove('show')
   $('svgEdit').hidden = true
-  $('frame').src = 'about:blank'
-  $('pdf').replaceChildren(); Object.assign(pdf, { pages: [], views: new Map(), sel: null, typing: null })
-  $('frame').hidden = $('pdf').hidden = true; $('empty').hidden = false
+  $('frame').src = $('readerFrame').src = 'about:blank'
+  $('pdf').replaceChildren(); Object.assign(pdf, { pages: [], views: new Map(), grid: false, wasGrid: false, flow: false, sel: null, typing: null }); pdf.gridSel.clear()
+  $('frame').hidden = $('readerFrame').hidden = $('pdf').hidden = true; $('empty').hidden = false
   tools()
 }
 let tabsDrawn = ''
@@ -166,13 +189,16 @@ function show(r) {
   doc = r; sel = null; mode = 'edit'
   $('svgEdit').hidden = true
   $('empty').hidden = true
+  $('readerFrame').hidden = true; $('readerFrame').src = 'about:blank'; pdf.flow = false
   $('frame').hidden = r.kind !== 'html'; $('pdf').hidden = r.kind !== 'pdf'
   if (r.kind === 'html') { if (bke.frame) bke.frame($('frame')); else $('frame').src = r.url + '?t=' + Date.now() }
   else {
     $('frame').src = 'about:blank'
-    openPdf(r.info)
     const at = places.get(r.tab)
+    pdf.grid = !!at?.grid; pdf.gridZoom = at?.gridZoom || 1; pdf.gridSel.clear(); pdf.gridLast = -1
+    openPdf(r.info)
     if (at?.zoom) { pdf.zoom = at.zoom; layoutPdf(); $('pdf').scrollTop = at.top }
+    else if (at?.top) $('pdf').scrollTop = at.top
     autoCheck()
     if (r.info.scan) toast('PDF này là ảnh chụp (scan) nên chưa sửa chữ được. Vẫn thêm chữ và hình lên trên được.')
   }
@@ -386,24 +412,46 @@ function device(phone) {
   document.body.classList.toggle('phone', phone)
   for (const [b, on] of [['pc', !phone], ['phone', phone]]) { $(b).classList.toggle('on', on); $(b).setAttribute('aria-pressed', on) }
 }
+async function setReadFlow(on) {
+  if (!isPdf() || !viewing()) on = false
+  pdf.flow = on
+  for (const [b, yes] of [['readOrig', !on], ['readFlow', on]]) { $(b).classList.toggle('on', yes); $(b).setAttribute('aria-pressed', yes) }
+  $('readerFrame').hidden = !on
+  $('pdf').hidden = !isPdf() || on
+  if (!on) { $('readerFrame').src = 'about:blank'; if (isPdf()) layoutPdf(); return }
+  const r = await ask(bke.pdfReader())
+  if (!r || !pdf.flow) return
+  if (bke.readerFrame) await bke.readerFrame($('readerFrame'), r.html)
+  else $('readerFrame').src = r.url
+}
 async function view(on) {
   cancelColor()
   if (doc && on !== viewing()) fitFrame(on)
   if (!doc || on === viewing()) return
   if (on && !$('svgEdit').hidden) await svgDone()
+  if (isPdf() && on && pdf.grid) { pdf.wasGrid = true; await setGrid(false) }
   await setMode(on ? 'preview' : 'edit')
   device(false)
   $('toast').classList.remove('show')
   document.body.classList.toggle('viewing', on)
+  $('pdfReadMode').hidden = !(on && isPdf())
+  if (!on) await setReadFlow(false)
+  else {
+    pdf.flow = false
+    for (const [b, yes] of [['readOrig', true], ['readFlow', false]]) { $(b).classList.toggle('on', yes); $(b).setAttribute('aria-pressed', yes) }
+  }
   await bke.fullscreen(on)
+  if (!on && isPdf() && pdf.wasGrid) { pdf.wasGrid = false; await setGrid(true) }
   if (on && !isPdf()) $('frame').focus()
-  if (isPdf()) setTimeout(layoutPdf, 250)
+  if (isPdf() && !pdf.grid) setTimeout(layoutPdf, 250)
 }
 $('view').onclick = () => view(true)
 $('back').onclick = () => view(false)
-const pickDevice = phone => { device(phone); if (isPdf()) { layoutPdf(); $('pdf').scrollTop = 0 } else $('frame').focus() }
+const pickDevice = phone => { device(phone); if (isPdf()) { if (!pdf.flow) { layoutPdf(); $('pdf').scrollTop = 0 } } else $('frame').focus() }
 $('pc').onclick = () => pickDevice(false)
 $('phone').onclick = () => pickDevice(true)
+$('readOrig').onclick = () => setReadFlow(false)
+$('readFlow').onclick = () => setReadFlow(true)
 
 const undo = async () => { if (isPdf()) { await finishTyping(); pdfRun('undo') } else agent({ cmd: 'undo' }) }
 const redo = async () => { if (isPdf()) { await finishTyping(); pdfRun('redo') } else agent({ cmd: 'redo' }) }
@@ -428,10 +476,19 @@ window.addEventListener('keydown', e => {
   const k = e.key.toLowerCase(), typing = e.target.isContentEditable || /^(INPUT|TEXTAREA)$/.test(e.target.tagName)
   if (k === 'escape' && pal) return cancelColor()
   if (e.ctrlKey && ['s', 'o', 'w', 'tab'].includes(k)) { e.preventDefault(); key(k, e.shiftKey) }
+  else if (e.ctrlKey && k === 'g' && isPdf() && mode === 'edit' && !typing) { e.preventDefault(); setGrid(!pdf.grid) }
+  else if (e.ctrlKey && k === 'a' && isPdf() && pdf.grid && mode === 'edit' && !typing) { e.preventDefault(); pdf.gridSel = new Set(pdf.pages.map((_, i) => i)); paintGridSel() }
   else if (e.ctrlKey && ['z', 'y'].includes(k) && !typing) { e.preventDefault(); key(k, e.shiftKey) }
   else if (e.ctrlKey && ['b', 'i'].includes(k) && sel?.id != null) { e.preventDefault(); key(k) }
   else if (k === 'f5' || k === 'f11') { e.preventDefault(); key(k) }
-  else if (k === 'escape') { if (viewing()) view(false); else if (pdf.placing) setPlacing(false); else if (pdf.typing) finishTyping(); else if (isPdf()) pickPdf(null) }
+  else if (k === 'escape') {
+    if (viewing()) view(false)
+    else if (pdf.placing) setPlacing(false)
+    else if (pdf.typing) finishTyping()
+    else if (isPdf() && pdf.grid) { if (pdf.gridSel.size) { pdf.gridSel.clear(); paintGridSel() } else setGrid(false) }
+    else if (isPdf()) pickPdf(null)
+  }
+  else if ((k === 'delete' || k === 'backspace') && !typing && isPdf() && pdf.grid && pdf.gridSel.size) { e.preventDefault(); deleteSelectedPages() }
   else if (k === 'delete' && !typing && isPdf() && sel) removePdf()
 })
 window.addEventListener('paste', async e => {
@@ -449,8 +506,10 @@ window.addEventListener('drop', e => {
 // ---- PDF ----
 const PT = 96 / 72
 const scale = i => {
+  const p = pdf.pages[i]
+  if (pdf.grid && !viewing()) return Math.max(0.2, Math.min(0.85, (235 * pdf.gridZoom) / Math.max(p.w, p.h)))
   if (!viewing()) return PT * pdf.zoom
-  const p = pdf.pages[i], w = $('pdf').clientWidth - (document.body.classList.contains('phone') ? 12 : 40), h = $('pdf').clientHeight - 36
+  const w = $('pdf').clientWidth - (document.body.classList.contains('phone') ? 12 : 40), h = $('pdf').clientHeight - 36
   if (document.body.classList.contains('phone')) return w / p.w // như mở trên điện thoại: vừa bề ngang
   // Trang ngang hiện trọn một màn hình, trang dọc hiện đủ rộng để đọc
   return p.w > p.h ? Math.min(w / p.w, h / p.h) : Math.min(w, 1000) / p.w
@@ -462,18 +521,21 @@ const watcher = new IntersectionObserver(list => {
   }
 }, { root: $('pdf'), rootMargin: '600px' })
 
+function makePageEl(i) {
+  const d = document.createElement('div')
+  d.className = 'page'; d.dataset.i = i
+  d.append(Object.assign(new Image(), { alt: 'Trang ' + (i + 1) }),
+    el('div', { className: 'pfoot' }, el('span', { className: 'pchk', textContent: '✓', title: 'Chọn hoặc bỏ chọn trang này' }), el('span', { className: 'pnum', textContent: 'Trang ' + (i + 1) })))
+  d.addEventListener('pointerdown', e => pageDown(e, +d.dataset.i))
+  d.addEventListener('dblclick', e => { if (pdf.grid && !e.target.closest('.pchk')) setGrid(false, +d.dataset.i) })
+  return d
+}
 function openPdf(info) {
   Object.assign(pdf, { pages: info.pages, views: new Map(), sel: null, typing: null, rev: info.rev })
   setPlacing(false)
   $('pdf').classList.remove('preview')
   watcher.disconnect()
-  $('pdf').replaceChildren(...info.pages.map((_, i) => {
-    const d = document.createElement('div')
-    d.className = 'page'; d.dataset.i = i
-    d.append(Object.assign(new Image(), { alt: 'Trang ' + (i + 1) }))
-    d.addEventListener('pointerdown', e => pageDown(e, i))
-    return d
-  }))
+  $('pdf').replaceChildren(...info.pages.map((_, i) => makePageEl(i)))
   const fit = ($('pdf').clientWidth - 60) / (Math.max(...info.pages.map(p => p.w)) * PT)
   pdf.zoom = Math.max(0.4, Math.min(1.4, Math.floor(fit * 10) / 10))
   $('pdf').scrollTop = 0
@@ -481,21 +543,48 @@ function openPdf(info) {
   for (const d of $('pdf').children) watcher.observe(d)
 }
 const pageEl = i => $('pdf').children[i]
+function paintGridSel() {
+  for (let i = 0; i < $('pdf').children.length; i++) pageEl(i).classList.toggle('picked', pdf.grid && pdf.gridSel.has(i))
+  tools()
+}
 function layoutPdf() {
-  for (const [i, p] of pdf.pages.entries()) { const d = pageEl(i); d.style.width = p.w * scale(i) + 'px'; d.style.height = p.h * scale(i) + 'px'; d.done = null; if (d.near) draw(i) }
+  const grid = pdf.grid && !viewing()
+  $('pdf').classList.toggle('grid', grid)
+  if (grid) {
+    $('pdf').style.setProperty('--card-w', Math.round(210 * pdf.gridZoom) + 'px')
+    $('pdf').style.setProperty('--card-h', Math.round(235 * pdf.gridZoom) + 'px')
+  }
+  for (const [i, p] of pdf.pages.entries()) {
+    const d = pageEl(i), im = d.querySelector('img'), k = scale(i)
+    d.dataset.i = i
+    im.alt = d.querySelector('.pnum').textContent = 'Trang ' + (i + 1)
+    d.classList.toggle('picked', grid && pdf.gridSel.has(i))
+    if (grid) {
+      im.style.aspectRatio = `${p.w} / ${p.h}`
+      im.style.width = Math.round(p.w * k) + 'px'
+    } else {
+      im.style.aspectRatio = ''; im.style.width = ''
+      d.style.width = p.w * k + 'px'; d.style.height = p.h * k + 'px'
+    }
+    d.done = null
+    if (d.near) draw(i)
+  }
   tools()
 }
 async function draw(i) {
-  const d = pageEl(i), k = scale(i), want = pdf.rev + '@' + k
+  const d = pageEl(i)
+  if (!d) return
+  const gridOnly = pdf.grid && !viewing(), k = scale(i), want = pdf.rev + '@' + (gridOnly ? 'g' : 'e') + k.toFixed(3)
   if (d.done === want) return pdf.views.get(i)
   d.done = want
-  const v = await ask(bke.pdfPage(i, k * devicePixelRatio))
+  const v = await ask(bke.pdfPage(i, k * devicePixelRatio, gridOnly))
   if (!v || d.done !== want || !d.isConnected) return
-  pdf.views.set(i, v)
   const im = d.querySelector('img'), old = im.src
   im.src = URL.createObjectURL(new Blob([v.png], { type: 'image/png' }))
   im.decode().catch(() => {}).then(() => { if (old) URL.revokeObjectURL(old) })
   d.querySelectorAll('.hit').forEach(x => x.remove())
+  if (gridOnly) { d.querySelectorAll('.mark').forEach(x => x.remove()); return v }
+  pdf.views.set(i, v)
   const hit = (o, kind) => {
     const h = document.createElement('div')
     h.className = 'hit ' + (kind === 'image' ? 'img' : '')
@@ -528,12 +617,35 @@ function pickPdf(s) {
   tools(); aiScope()
 }
 
+// Đồng bộ lại danh sách trang khi xoay, xóa, chèn, đổi chỗ hoặc hoàn tác
+async function syncPages(pages, rev) {
+  pdf.rev = rev; ai.picks = []; pdf.views.clear()
+  if (pages) {
+    const oldLen = pdf.pages.length
+    pdf.pages = pages
+    while ($('pdf').children.length < pages.length) {
+      const d = makePageEl($('pdf').children.length)
+      $('pdf').append(d); watcher.observe(d)
+    }
+    while ($('pdf').children.length > pages.length) {
+      const last = $('pdf').lastElementChild
+      watcher.unobserve(last); last.remove()
+    }
+    for (const x of [...pdf.gridSel]) if (x >= pages.length) pdf.gridSel.delete(x)
+    if (pdf.gridLast >= pages.length) pdf.gridLast = pages.length - 1
+    if (pages.length !== oldLen && check.list.length) { check.list = []; showCount(); if (check.open) drawIssues() }
+  }
+  layoutPdf()
+  await Promise.all([...$('pdf').children].map((d, i) => (d.near ? draw(i) : null)))
+}
+
 // Chạy một lệnh rồi vẽ lại; trả về kết quả của lệnh
 async function pdfRun(name, ...a) {
   const r = await ask(bke.pdfOp(name, ...a))
   if (!r || r.empty) return r
   if (name === 'undo' || name === 'redo') pickPdf(null)
-  await redraw(r.rev)
+  if (r.pages) await syncPages(r.pages, r.rev)
+  else await redraw(r.rev)
   return r
 }
 async function redraw(rev) {
@@ -543,9 +655,128 @@ async function redraw(rev) {
 }
 function setPlacing(on) { pdf.placing = on; $('pdf').classList.toggle('placing', on); tools() }
 
+function visiblePageIndex() {
+  const v = $('pdf').getBoundingClientRect(), mid = v.top + v.height / 2
+  return Math.max(0, [...$('pdf').children].findIndex(d => d.getBoundingClientRect().bottom > mid))
+}
+async function setGrid(on, focusIdx) {
+  if (!isPdf()) return
+  await finishTyping(); pickPdf(null); setPlacing(false)
+  if (on === pdf.grid) { if (focusIdx !== undefined) pageEl(focusIdx)?.scrollIntoView({ block: 'start' }); return }
+  const target = focusIdx ?? (on ? visiblePageIndex() : ([...pdf.gridSel].sort((a, b) => a - b)[0] ?? 0))
+  if (on && !pdf.gridSel.size && pdf.pages.length) { pdf.gridSel = new Set([target]); pdf.gridLast = target }
+  pdf.grid = on
+  layoutPdf()
+  pageEl(Math.min(target, pdf.pages.length - 1))?.scrollIntoView({ block: on ? 'center' : 'start' })
+}
+$('gridBtn').onclick = () => setGrid(!pdf.grid)
+$('pageAll').onclick = () => {
+  if (pdf.gridSel.size === pdf.pages.length) pdf.gridSel.clear()
+  else pdf.gridSel = new Set(pdf.pages.map((_, i) => i))
+  paintGridSel()
+}
+async function rotateSelectedPages(deg) {
+  const list = [...pdf.gridSel].sort((a, b) => a - b)
+  if (list.length) await pdfRun('rotatePages', list, deg)
+}
+$('pageRotL').onclick = () => rotateSelectedPages(-90)
+$('pageRotR').onclick = () => rotateSelectedPages(90)
+async function deleteSelectedPages() {
+  const list = [...pdf.gridSel].sort((a, b) => a - b)
+  if (!list.length) return
+  if (list.length >= pdf.pages.length) return toast('Không thể xóa hết tất cả các trang.')
+  const next = Math.max(0, Math.min(list[0], pdf.pages.length - list.length - 1))
+  pdf.gridSel = new Set([next]); pdf.gridLast = next
+  const r = await pdfRun('deletePages', list)
+  if (r) toast(`Đã xóa ${list.length} trang. Bấm Hoàn tác (Ctrl + Z) để lấy lại nếu cần.`)
+}
+$('pageDelete').onclick = deleteSelectedPages
+$('pageExtract').onclick = async () => {
+  const list = [...pdf.gridSel].sort((a, b) => a - b)
+  if (!list.length) return
+  toast('Đang trích trang...')
+  const r = await ask(bke.pdfExtract(list))
+  if (r) toast(`Đã trích ${r.count} trang ra "${r.name}".`, r.file && { label: 'Mở xem', run: () => bke.openOutside(r.file) })
+  else if (r === null) $('toast').classList.remove('show')
+}
+$('pageInsert').onclick = async () => {
+  const sorted = [...pdf.gridSel].sort((a, b) => a - b)
+  const at = sorted.length === 1 ? sorted[0] + 1 : sorted.length > 1 ? sorted.at(-1) + 1 : pdf.pages.length
+  const r = await ask(bke.pdfInsert(at))
+  if (!r) return
+  pdf.gridSel = new Set(Array.from({ length: r.added }, (_, k) => r.at + k))
+  pdf.gridLast = r.at
+  await syncPages(r.pages, r.rev)
+  pageEl(r.at)?.scrollIntoView({ block: 'nearest' })
+  toast(`Đã chèn thêm ${r.added} trang.`)
+}
+
+function gridDown(e, i) {
+  if (e.button !== 0) return
+  e.preventDefault()
+  const onChk = !!e.target.closest('.pchk')
+  if (e.shiftKey && pdf.gridLast >= 0) {
+    const lo = Math.min(pdf.gridLast, i), hi = Math.max(pdf.gridLast, i)
+    const next = e.ctrlKey || e.metaKey ? new Set(pdf.gridSel) : new Set()
+    for (let k = lo; k <= hi; k++) next.add(k)
+    pdf.gridSel = next; paintGridSel()
+    return
+  }
+  if (onChk || e.ctrlKey || e.metaKey) {
+    if (pdf.gridSel.has(i)) pdf.gridSel.delete(i); else pdf.gridSel.add(i)
+    pdf.gridLast = i; paintGridSel()
+    return
+  }
+  const wasIn = pdf.gridSel.has(i), x0 = e.clientX, y0 = e.clientY
+  if (!wasIn) { pdf.gridSel = new Set([i]); pdf.gridLast = i; paintGridSel() }
+  let moved = false, targetIdx = -1, after = false
+  const clearDrop = () => document.querySelectorAll('#pdf.grid .drop-before,#pdf.grid .drop-after').forEach(x => x.classList.remove('drop-before', 'drop-after'))
+  const move = m => {
+    if (!moved && Math.hypot(m.clientX - x0, m.clientY - y0) < 8) return
+    if (!moved) {
+      moved = true
+      for (const k of pdf.gridSel) pageEl(k)?.classList.add('dragging')
+    }
+    clearDrop()
+    const card = document.elementFromPoint(m.clientX, m.clientY)?.closest('#pdf.grid .page')
+    if (!card) { targetIdx = -1; return }
+    targetIdx = +card.dataset.i
+    const rect = card.getBoundingClientRect()
+    after = m.clientX > rect.left + rect.width / 2
+    card.classList.add(after ? 'drop-after' : 'drop-before')
+  }
+  const stop = async () => {
+    window.removeEventListener('pointermove', move)
+    for (const t of ['pointerup', 'pointercancel', 'blur']) window.removeEventListener(t, stop)
+    clearDrop()
+    document.querySelectorAll('#pdf.grid .dragging').forEach(x => x.classList.remove('dragging'))
+    if (!moved) {
+      if (wasIn && pdf.gridSel.size > 1) { pdf.gridSel = new Set([i]); pdf.gridLast = i; paintGridSel() }
+      return
+    }
+    if (targetIdx < 0) return
+    const moving = [...pdf.gridSel].sort((a, b) => a - b), moveSet = new Set(moving)
+    const slot = targetIdx + (after ? 1 : 0), rest = []
+    let insertAt = 0
+    for (let k = 0; k < pdf.pages.length; k++) {
+      if (k === slot) insertAt = rest.length
+      if (!moveSet.has(k)) rest.push(k)
+    }
+    if (slot >= pdf.pages.length) insertAt = rest.length
+    const order = [...rest.slice(0, insertAt), ...moving, ...rest.slice(insertAt)]
+    if (order.every((v, idx) => v === idx)) return
+    pdf.gridSel = new Set(moving.map((_, idx) => insertAt + idx)); pdf.gridLast = insertAt
+    const r = await pdfRun('reorderPages', order)
+    if (r && !r.empty) toast(moving.length > 1 ? `Đã dời ${moving.length} trang.` : 'Đã đổi thứ tự trang.')
+  }
+  window.addEventListener('pointermove', move)
+  for (const t of ['pointerup', 'pointercancel', 'blur']) window.addEventListener(t, stop)
+}
+
 const point = (e, i) => { const r = pageEl(i).getBoundingClientRect(); return [(e.clientX - r.left) / scale(i), (e.clientY - r.top) / scale(i)] }
 async function pageDown(e, i) {
   if (mode !== 'edit') return
+  if (pdf.grid) return gridDown(e, i)
   if (ai.open && !pdf.placing && !e.button && !e.target.closest('.mover')) pickDown(e, e.target.closest('.typing') || ai.multi ? null : () => { clearPicks(); aiScope() })
   if (e.target.closest('.typing,.mover') || (ai.open && ai.multi)) return
   const at = point(e, i), placing = pdf.placing
@@ -700,10 +931,15 @@ async function pdfImage(img) {
   const done = await pdfRun('addImage', i, x, y, img.data)
   if (done) selectImage(i, done.box)
 }
-const zoomTo = async z => { await finishTyping(); pdf.zoom = Math.max(0.3, Math.min(3, Math.round(z * 10) / 10)); layoutPdf() }
-$('zoomIn').onclick = () => zoomTo(pdf.zoom + 0.1)
-$('zoomOut').onclick = () => zoomTo(pdf.zoom - 0.1)
-$('pdf').addEventListener('wheel', e => { if (e.ctrlKey) { e.preventDefault(); zoomTo(pdf.zoom + (e.deltaY < 0 ? 0.1 : -0.1)) } }, { passive: false })
+const zoomTo = async z => {
+  await finishTyping()
+  if (pdf.grid) pdf.gridZoom = Math.max(0.6, Math.min(1.8, Math.round(z * 10) / 10))
+  else pdf.zoom = Math.max(0.3, Math.min(3, Math.round(z * 10) / 10))
+  layoutPdf()
+}
+$('zoomIn').onclick = () => zoomTo((pdf.grid ? pdf.gridZoom : pdf.zoom) + 0.1)
+$('zoomOut').onclick = () => zoomTo((pdf.grid ? pdf.gridZoom : pdf.zoom) - 0.1)
+$('pdf').addEventListener('wheel', e => { if (e.ctrlKey) { e.preventDefault(); zoomTo((pdf.grid ? pdf.gridZoom : pdf.zoom) + (e.deltaY < 0 ? 0.1 : -0.1)) } }, { passive: false })
 
 // ---- Khám lỗi ----
 const check = { open: false, list: [], skip: new Set(), auto: true, run: 0, done: null, hidden: false }
@@ -758,7 +994,7 @@ function togglePanel(on) {
 }
 // Thu trang PDF vừa phần còn lại khi mở bảng bên phải, đóng bảng thì trả về cỡ cũ
 function fitPdf(on) {
-  if (!isPdf() || !pdf.pages.length) return
+  if (!isPdf() || !pdf.pages.length || pdf.grid) return
   if (on) {
     const fit = Math.floor((($('pdf').clientWidth - 40) / (Math.max(...pdf.pages.map(p => p.w)) * PT)) * 10) / 10
     check.zoom = pdf.zoom
@@ -776,6 +1012,7 @@ function markPage(i) {
   const d = pageEl(i), k = scale(i)
   if (!d) return
   d.querySelectorAll('.mark').forEach(x => x.remove())
+  if (pdf.grid) return
   const on = (list, cls) => (list || []).filter(x => x.page === i).map(x => [x.box, cls])
   for (const [b, cls] of [...(check.open ? openIssues().filter(x => x.page === i).flatMap(x => x.boxes || []).map(b => [b, '']) : []), ...on(ai.result?.marks, ' fresh'), ...on(ai.picks, ' pick')]) {
     const m = el('div', { className: 'mark' + cls })
@@ -825,7 +1062,6 @@ $('check').onclick = async () => { if (check.open) return togglePanel(false); ca
 $('panelClose').onclick = () => togglePanel(false)
 $('rescan').onclick = runCheck
 
-const el = (tag, props, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids.filter(Boolean)); return e }
 function drawIssues() {
   const list = openIssues()
   $('panelSum').textContent = (list.length ? `Tìm thấy ${list.length} chỗ cần xem. Bấm vào từng mục để tới đúng chỗ.` : check.done ? 'Không còn lỗi nào khác.' : 'Không tìm thấy lỗi nào.') + (check.hidden ? ' App chỉ khám phần đang hiện. Hãy mở các thẻ khác rồi bấm "Khám lại".' : '')
@@ -851,8 +1087,10 @@ async function goIssue(i, card) {
   if (isPdf()) { if (i.page !== undefined) await showPdf(i.page, i.box) } else if (!/^(mang|bangma)$/.test(i.type)) await agent({ cmd: 'goto', key: i.key })
 }
 async function showPdf(i, box) {
+  if (pdf.grid) await setGrid(false, i)
   await finishTyping(); pickPdf(null)
   const d = pageEl(i), k = scale(i)
+  if (!d) return
   $('pdf').scrollTop = d.offsetTop + (box ? box[1] * k : 0) - $('pdf').clientHeight / 2
   await draw(i)
   if (!box) return

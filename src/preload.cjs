@@ -5,7 +5,7 @@ if (process.isMainFrame) {
   contextBridge.exposeInMainWorld('bke', {
     ready: call('ready'), tabGo: call('tab:go'), tabClose: call('tab:close'), leaveAsk: call('leave:ask'), leaveDone: call('leave:done'), agent: call('agent'), open: call('open'), save: call('save'), saveAs: call('saveAs'), restore: call('restore'),
     exportAs: call('export'), openOutside: call('openOutside'), pickImage: call('pickImage'), fullscreen: call('fullscreen'),
-    pdfPage: call('pdf:page'), pdfOp: call('pdf:op'), typing: call('typing'),
+    pdfPage: call('pdf:page'), pdfOp: call('pdf:op'), pdfInsert: call('pdf:insert'), pdfExtract: call('pdf:extract'), pdfReader: call('pdf:reader'), typing: call('typing'),
     checkUpdate: call('update:check'), installUpdate: call('update:install'),
     onUpdate: fn => ipcRenderer.on('update', (_e, s) => fn(s)),
     pdfCheck: call('pdf:check'), bundle: call('html:bundle'),
@@ -15,7 +15,7 @@ if (process.isMainFrame) {
     onOpenFile: fn => ipcRenderer.on('openFile', (_e, f) => fn(f)), onLeave: fn => ipcRenderer.on('leave', () => fn()),
     onEvent: fn => ipcRenderer.on('agent:event', (_e, s) => fn(s)),
   })
-} else if (location.protocol === 'bke-doc:' && window.parent === window.top) {
+} else if (location.protocol === 'bke-doc:' && !location.pathname.startsWith('/__doc_dt__') && window.parent === window.top) {
   startAgent()
 }
 
